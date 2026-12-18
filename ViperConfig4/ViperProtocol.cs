@@ -1150,11 +1150,45 @@ namespace ViperConfig4
             byte code = HzToCode(hz);
             if (code == 0) return false;
             byte[] o;
-            // 同时写运行态与持久态（selector 0 和 1）
-            MouseCmd(0, 0x40, new byte[] { 0, code }, 2, out o);
-            if (!MouseCmd(0, 0x40, new byte[] { 1, code }, 2, out o)) return false;
-            Thread.Sleep(200);
-            return MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o) && o[1] == code;
+            int st;
+            ErrorReporter.Log("INFO", string.Format("SetPollingRate({0} Hz, code={1}, PID=0x{2:X4})", hz, code, ActivePid));
+
+            // 必须先发 selector=1（持久+运行态同步）；先发 selector=0 会导致固件 0x08053fb0
+            // 判定 curLive==target 而跳过 Flash 落盘，造成读回 Profile1 永远是旧值！
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 1, code }, 2, out o, out st);
+
+            byte pCode = 0, lCode = 0;
+            if (WaitPollingRate(code, 6, 150, out pCode, out lCode))
+                return true;
+
+            // 自动脱困：若运行态已被旧版 bug 设为 code 但持久态仍是旧值，先短暂切一次邻近档打破相等再写 selector=1
+            byte bump = (byte)(code == 4 ? 2 : 4); // 2000Hz 或 4000Hz
+            ErrorReporter.Log("WARN", string.Format("SetPollingRate retry via bump={0} (live={1}, profile={2}, target={3})", bump, lCode, pCode, code));
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 0, bump }, 2, out o, out st);
+            Thread.Sleep(220);
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 1, code }, 2, out o, out st);
+
+            if (WaitPollingRate(code, 8, 160, out pCode, out lCode))
+                return true;
+
+            ErrorReporter.Log("ERR", string.Format("SetPollingRate FAILED target={0} (live={1}, profile={2}, lastSt={3}, PID=0x{4:X4})", code, lCode, pCode, st, ActivePid));
+            return false;
+        }
+
+        bool WaitPollingRate(byte targetCode, int maxTries, int delayMs, out byte profileCode, out byte liveCode)
+        {
+            profileCode = 0;
+            liveCode = 0;
+            byte[] o;
+            for (int i = 0; i < maxTries; i++)
+            {
+                Thread.Sleep(delayMs);
+                if (MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o)) profileCode = o[1];
+                if (MouseCmd(0, 0xC0, new byte[] { 0, 0 }, 2, out o)) liveCode = o[1];
+                if (profileCode == targetCode && (liveCode == targetCode || liveCode == 0))
+                    return true;
+            }
+            return false;
         }
 
         public bool SetDpiStages(List<DpiStage> stages, int activeStage)
