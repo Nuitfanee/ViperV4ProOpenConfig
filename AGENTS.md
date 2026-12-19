@@ -50,13 +50,13 @@ Run PowerShell scripts with `pwsh` or `pwsh.exe`. Never invoke `powershell` or
 pwsh -NoProfile -File .\ViperConfig4\build.ps1
 ```
 
-The build creates `ViperConfig4/ViperConfig4.exe` and runs Chinese and English
+The build creates `ViperConfig4/ViperV4ProOpenConfig.exe` and runs Chinese and English
 offline self-tests. For visual changes, check both previews for clipped text,
 layout, and common interactions without connecting or writing to hardware:
 
 ```powershell
-.\ViperConfig4\ViperConfig4.exe --preview --zh
-.\ViperConfig4\ViperConfig4.exe --preview --en
+.\ViperConfig4\ViperV4ProOpenConfig.exe --preview --zh
+.\ViperConfig4\ViperV4ProOpenConfig.exe --preview --en
 ```
 
 The ignored executable is shared by branches in this checkout. Rebuild after

@@ -1,8 +1,8 @@
-# Razer Viper V4 Pro
+# ViperV4ProOpenConfig
 
-This project only redesigns the original UI. [Non-commercial use only](LICENSE).
+This edition only redesigns the ViperConfig4 UI. [Non-commercial use only](LICENSE).
 
-Download the prebuilt client (`ViperConfig4.exe`) and firmware patch builder (`PatchBuilderV7.exe`) from [Releases](https://github.com/Nuitfanee/ViperV4ProOpenConfig/releases/latest).
+Download the prebuilt client (`ViperV4ProOpenConfig.exe`) and firmware patch builder (`PatchBuilderV7.exe`) from [Releases](https://github.com/Nuitfanee/ViperV4ProOpenConfig/releases/latest).
 
 - Original repository: [ViperV4Pro-OpenConfig](https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig)
 - Original author: [Qiye-Theideamaker](https://github.com/Qiye-Theideamaker)

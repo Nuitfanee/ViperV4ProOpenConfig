@@ -429,7 +429,7 @@ namespace ViperConfig4
             using (var dlg = new Form())
             {
                 Ui.DarkChrome(dlg);
-                dlg.Text = L("支持一下 · ViperConfig 4", "Support · ViperConfig 4");
+                dlg.Text = L("支持原作者 · ", "Support the original author · ") + Program.ProductName;
                 dlg.ClientSize = new Size(468, hasQr ? 496 : 312);
                 dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dlg.MaximizeBox = false; dlg.MinimizeBox = false;
@@ -440,7 +440,7 @@ namespace ViperConfig4
 
                 var lblH = new Label
                 {
-                    Text = L("支持 ViperConfig 4", "Support ViperConfig 4"),
+                    Text = L("支持原作者", "Support the original author"),
                     Font = Ui.Font(19, true),
                     ForeColor = Ui.Ink,
                     Location = new Point(22, 16), AutoSize = true

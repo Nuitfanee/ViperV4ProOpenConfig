@@ -100,7 +100,7 @@ namespace ViperConfig4
             _zh = zh;
             _recommendedDpi = _currentDpi;
 
-            Text = L("灵敏度匹配器 · ViperConfig 4", "Sensitivity Matcher · ViperConfig 4");
+            Text = L("灵敏度匹配器 · ", "Sensitivity Matcher · ") + Program.ProductName;
             ClientSize = new Size(740, 520);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;

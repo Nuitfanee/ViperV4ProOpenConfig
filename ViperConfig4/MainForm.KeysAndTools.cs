@@ -165,7 +165,7 @@ namespace ViperConfig4
             // 系统托盘（仅在开启软件宏总开关且最小化时使用）
             if (!_previewMode)
             {
-                _trayIcon = new NotifyIcon { Visible = false, Text = "ViperConfig 4" };
+                _trayIcon = new NotifyIcon { Visible = false, Text = Program.ProductName };
                 try { if (Icon != null) _trayIcon.Icon = Icon; else _trayIcon.Icon = SystemIcons.Application; } catch { }
                 var menu = new ContextMenuStrip();
                 menu.Items.Add(L("显示主界面", "Show Window"), null, (s, e) => RestoreFromTray());
@@ -183,7 +183,7 @@ namespace ViperConfig4
                         if (!_trayBalloonShown)
                         {
                             _trayBalloonShown = true;
-                            _trayIcon.ShowBalloonTip(2000, "ViperConfig 4", L("软件宏已在系统托盘后台运行，双击图标恢复窗口。", "Macros running in tray. Double-click to restore."), ToolTipIcon.Info);
+                            _trayIcon.ShowBalloonTip(2000, Program.ProductName, L("软件宏已在系统托盘后台运行，双击图标恢复窗口。", "Macros running in tray. Double-click to restore."), ToolTipIcon.Info);
                         }
                     }
                 };
@@ -536,7 +536,7 @@ namespace ViperConfig4
             if (!ViperTransport.HasLeftClickBinding(ViperTransport.SixButtonIds, recs))
             {
                 MessageBox.Show(L("为防止鼠标无法点击，至少需要保留一个「鼠标左键」！", "At least one button must remain mapped to Left Click."),
-                    "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    Program.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (_previewMode || _transport == null || !_snap.Connected)
@@ -774,7 +774,7 @@ namespace ViperConfig4
 
         void ImportMacros()
         {
-            using (var ofd = new OpenFileDialog { Filter = "ViperConfig4 Macro (*.v4m)|*.v4m|All (*.*)|*.*" })
+            using (var ofd = new OpenFileDialog { Filter = Program.ProductName + " Macro (*.v4m)|*.v4m|All (*.*)|*.*" })
             {
                 if (ofd.ShowDialog() != DialogResult.OK) return;
                 try
@@ -790,7 +790,7 @@ namespace ViperConfig4
 
         void ExportMacros()
         {
-            using (var sfd = new SaveFileDialog { Filter = "ViperConfig4 Macro (*.v4m)|*.v4m", FileName = "macros.v4m" })
+            using (var sfd = new SaveFileDialog { Filter = Program.ProductName + " Macro (*.v4m)|*.v4m", FileName = "macros.v4m" })
             {
                 if (sfd.ShowDialog() != DialogResult.OK) return;
                 try

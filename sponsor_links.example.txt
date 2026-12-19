@@ -1,4 +1,4 @@
-# 将本文件重命名为 sponsor_links.txt 并放在 ViperConfig4.exe 同级目录，即可自定义客户端内「♡ 赞助支持」弹窗的跳转链接
+# 将本文件重命名为 sponsor_links.txt 并放在 ViperV4ProOpenConfig.exe 同级目录，即可自定义客户端内「♡ 赞助支持」弹窗的跳转链接
 # 同时可将微信/支付宝收款码命名为 donate_wechat.png / donate_alipay.png 放在同级目录，弹窗会自动并排展示二维码
 xianyu=https://m.tb.cn/h.YOUR_XIANYU_LINK
 afdian=https://afdian.com/a/YOUR_AFDIAN_NAME

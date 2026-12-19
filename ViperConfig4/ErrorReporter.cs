@@ -28,7 +28,7 @@ namespace ViperConfig4
     /// </summary>
     public static class ErrorReporter
     {
-        public const string APP_VERSION = "v1.08.00";
+        public const string APP_VERSION = "v" + Program.Version;
         public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
         public const string QQ_GROUP = "572340722";
         const int MAX_RING_LINES = 200;
@@ -67,7 +67,7 @@ namespace ViperConfig4
             _zh = zh;
             if (_installed) return;
             _installed = true;
-            Log("INFO", "ViperConfig 4 " + APP_VERSION + " started.");
+            Log("INFO", Program.ProductName + " " + APP_VERSION + " started.");
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
             {
@@ -114,7 +114,7 @@ namespace ViperConfig4
         public static string BuildDiagnosticBundle(string userNote, Exception triggerEx)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("=== ViperConfig 4 Error / Diagnostic Report ===");
+            sb.AppendLine("=== " + Program.ProductName + " Error / Diagnostic Report ===");
             sb.AppendLine("App Version : " + APP_VERSION);
             sb.AppendLine("Time (Local): " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("OS          : " + Environment.OSVersion + (Environment.Is64BitOperatingSystem ? " (x64)" : " (x86)"));
@@ -162,7 +162,7 @@ namespace ViperConfig4
                     Ui.DarkChrome(dlg);
                     Color bg = Ui.Canvas, inputBg = Ui.Field, txt = Ui.Ink, muted = Ui.Muted, errCol = Ui.Error;
 
-                    dlg.Text = zh ? "提交错误日志 · ViperConfig 4" : "Submit Error Log · ViperConfig 4";
+                    dlg.Text = (zh ? "提交错误日志 · " : "Submit Error Log · ") + Program.ProductName;
                     dlg.ClientSize = new Size(640, 500);
                     dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                     dlg.MaximizeBox = false;
@@ -214,7 +214,8 @@ namespace ViperConfig4
                     {
                         string full = BuildDiagnosticBundle(txtNote.Text, triggerEx);
                         try { Clipboard.SetText(full); } catch { }
-                        string title = triggerEx != null ? ("[Bug] " + triggerEx.GetType().Name + ": " + triggerEx.Message) : "[Bug] ViperConfig 4 错误报告";
+                        string title = triggerEx != null ? ("[Bug] " + triggerEx.GetType().Name + ": " + triggerEx.Message) :
+                            "[Bug] " + Program.ProductName + (zh ? " 错误报告" : " Error report");
                         if (title.Length > 90) title = title.Substring(0, 90);
                         string snippet = full.Length > 1800 ? (full.Substring(0, 1800) + "\n...(完整日志已复制到剪贴板，请直接 Ctrl+V 替换/粘贴)...") : full;
                         string body = "### 问题描述\n" + (string.IsNullOrWhiteSpace(txtNote.Text) ? "(请简述复现步骤)" : txtNote.Text.Trim()) + "\n\n### 诊断日志\n```text\n" + snippet + "\n```";
@@ -235,7 +236,7 @@ namespace ViperConfig4
                     var btnSave = new UiButton { Text = zh ? "导出 .txt" : "Save .txt", Glyph = "download", Bounds = new Rectangle(353, 442, 133, 38) };
                     btnSave.Click += (s, e) =>
                     {
-                        using (var sfd = new SaveFileDialog { Filter = "Log (*.txt)|*.txt", FileName = "ViperConfig4_ErrorLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt" })
+                        using (var sfd = new SaveFileDialog { Filter = "Log (*.txt)|*.txt", FileName = Program.ProductName + "_ErrorLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt" })
                         {
                             if (sfd.ShowDialog(dlg) == DialogResult.OK)
                             {
@@ -244,7 +245,7 @@ namespace ViperConfig4
                                     File.WriteAllText(sfd.FileName, BuildDiagnosticBundle(txtNote.Text, triggerEx), Encoding.UTF8);
                                     lblPrev.Text = zh ? "已导出日志" : "Log exported";
                                 }
-                                catch (Exception ex) { MessageBox.Show(dlg, ex.Message, "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+                                catch (Exception ex) { MessageBox.Show(dlg, ex.Message, Program.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error); }
                             }
                         }
                     };

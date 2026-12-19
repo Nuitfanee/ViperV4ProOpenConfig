@@ -20,10 +20,17 @@ using System;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
+[assembly: System.Reflection.AssemblyProduct(ViperConfig4.Program.ProductName)]
+[assembly: System.Reflection.AssemblyTitle(ViperConfig4.Program.ProductName)]
+[assembly: System.Reflection.AssemblyFileVersion(ViperConfig4.Program.Version + ".0")]
+
 namespace ViperConfig4
 {
     static class Program
     {
+        public const string ProductName = "ViperV4ProOpenConfig";
+        public const string Version = "1.0.1";
+
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
         [STAThread]

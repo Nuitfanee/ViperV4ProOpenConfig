@@ -7,7 +7,7 @@
 $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$outExe = Join-Path $dir 'ViperConfig4.exe'
+$outExe = Join-Path $dir 'ViperV4ProOpenConfig.exe'
 
 $ico = Join-Path $dir 'app.ico'
 $png = Join-Path $dir 'app_icon.png'

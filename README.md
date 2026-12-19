@@ -1,8 +1,8 @@
-# Razer Viper V4 Pro
+# ViperV4ProOpenConfig
 
-本项目仅对原项目的 UI 进行重构，[禁止商用](LICENSE)。
+ViperConfig4 页面重构版，仅修改原项目的 UI，[禁止商用](LICENSE)。
 
-客户端 `ViperConfig4.exe` 和固件补丁生成器 `PatchBuilderV7.exe` 均已编译，可在 [Releases](https://github.com/Nuitfanee/ViperV4ProOpenConfig/releases/latest) 下载。
+客户端 `ViperV4ProOpenConfig.exe` 和固件补丁生成器 `PatchBuilderV7.exe` 均已编译，可在 [Releases](https://github.com/Nuitfanee/ViperV4ProOpenConfig/releases/latest) 下载。
 
 - 原仓库：[ViperV4Pro-OpenConfig](https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig)
 - 原作者：[Qiye-Theideamaker](https://github.com/Qiye-Theideamaker)
