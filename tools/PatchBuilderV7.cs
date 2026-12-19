@@ -87,7 +87,7 @@ class PatchBuilderV7
 
             if (string.IsNullOrEmpty(stockExe) || !File.Exists(stockExe))
             {
-                Console.WriteLine("Razer Viper V4 Pro v1.07.06 Persistent Livehook Offline Patch Builder");
+                Console.WriteLine("Razer Viper V4 Pro v1.09.00 Persistent Livehook Offline Patch Builder");
                 Console.WriteLine("=====================================================================");
                 Console.WriteLine("Usage:");
                 Console.WriteLine("  1) Drag & drop official 'ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01_r1.exe' onto PatchBuilderV7.exe");
@@ -105,12 +105,12 @@ class PatchBuilderV7
             {
                 string stockRes = Path.Combine(tmpDir, "DeviceUpdater.resources");
                 string stockSuit2 = Path.Combine(tmpDir, "Suit2.bin");
-                string patchedSuit2 = Path.Combine(tmpDir, "Suit2_v1.07.06_persist.bin");
-                string patchedRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.06.resources");
-                string rollbackRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.07_Rollback.resources");
+                string patchedSuit2 = Path.Combine(tmpDir, "Suit2_v1.09.00_persist.bin");
+                string patchedRes = Path.Combine(tmpDir, "DeviceUpdater_v1.09.00.resources");
+                string rollbackRes = Path.Combine(tmpDir, "DeviceUpdater_v1.09.01_Rollback.resources");
 
-                string livehookExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.06_livehook_persist.exe");
-                string rollbackExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.07_StockRollback.exe");
+                string livehookExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.09.00_livehook_persist.exe");
+                string rollbackExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.09.01_StockRollback.exe");
 
                 Console.WriteLine("Input stock updater: " + stockExe);
                 ExtractFromStockUpdater(stockExe, stockRes, stockSuit2);
@@ -121,7 +121,7 @@ class PatchBuilderV7
                 uint applyAndSleepRt;
                 uint[] modeDispatchRts;
                 byte[] payload = AssemblePayload(PAYLOAD_RT_ADDR, out applyAndSleepRt, out modeDispatchRts);
-                Console.WriteLine("Assembled v1.07.06 payload: {0} bytes (0x{0:X}), mode_hook_and_sleep @ 0x{1:X8}", payload.Length, applyAndSleepRt);
+                Console.WriteLine("Assembled v1.09.00 payload: {0} bytes (0x{0:X}), mode_hook_and_sleep @ 0x{1:X8}", payload.Length, applyAndSleepRt);
                 if ((payload.Length & 3) != 0) throw new Exception("Payload must be 4-byte aligned");
 
                 // 1. cmd 0x86 TBH -> 0x0094 (cmd 0x8e slot)
@@ -161,10 +161,10 @@ class PatchBuilderV7
                     Array.Copy(newBl, 0, suit2, off, 4);
                 }
 
-                // 4. 固件版本 -> 1.07.06
+                // 4. 固件版本 -> 1.09.00
                 suit2[DEVVER_OFF + 0] = 0x01;
-                suit2[DEVVER_OFF + 1] = 0x07;
-                suit2[DEVVER_OFF + 2] = 0x06;
+                suit2[DEVVER_OFF + 1] = 0x09;
+                suit2[DEVVER_OFF + 2] = 0x00;
                 suit2[DEVVER_OFF + 3] = 0x00;
 
                 // 5. 写入 payload 到 0xC97D8，并更新 MCUboot img_size 与 SHA-256 TLV
@@ -187,18 +187,18 @@ class PatchBuilderV7
                 // 6. 静态反汇编全面验证
                 VerifyPatchedSuit2(suit2, payload.Length, applyAndSleepRt, modeDispatchRts);
 
-                // 7. 打包 1.07.06 更新器与 1.07.07 回滚包
-                BuildResources(stockRes, patchedSuit2, patchedRes, "1.07.06");
-                BuildResources(stockRes, stockSuit2, rollbackRes, "1.07.07");
+                // 7. 打包 1.09.00 更新器与 1.09.01 回滚包
+                BuildResources(stockRes, patchedSuit2, patchedRes, "1.09.00");
+                BuildResources(stockRes, stockSuit2, rollbackRes, "1.09.01");
                 RepackUpdater(stockExe, patchedRes, livehookExe);
                 RepackUpdater(stockExe, rollbackRes, rollbackExe);
-                VerifyUpdater(stockExe, livehookExe, patchedSuit2, "1.07.06");
-                VerifyUpdater(stockExe, rollbackExe, stockSuit2, "1.07.07");
+                VerifyUpdater(stockExe, livehookExe, patchedSuit2, "1.09.00");
+                VerifyUpdater(stockExe, rollbackExe, stockSuit2, "1.09.01");
 
                 // 8. 自动生成 ViperConfig4 所需的 firmware_manifest.json
                 WriteManifest(outDir, livehookExe, rollbackExe);
 
-                Console.WriteLine("=== v1.07.06 PERSISTENT LIVEHOOK BUILD & VERIFY PASSED ===");
+                Console.WriteLine("=== v1.09.00 PERSISTENT LIVEHOOK BUILD & VERIFY PASSED ===");
                 Console.WriteLine("Output directory: " + outDir);
                 return 0;
             }
@@ -268,11 +268,11 @@ class PatchBuilderV7
             "  \"officialStockVersion\": \"1.04.01\",\n" +
             "  \"releases\": [\n" +
             "    {\n" +
-            "      \"version\": \"1.07.06\",\n" +
-            "      \"title\": \"v1.07.06 Livehook 稳定安全版（防呆 + 8K→2K修复 + 充电不乱跳）\",\n" +
+            "      \"version\": \"1.09.00\",\n" +
+            "      \"title\": \"v1.09.00 Livehook 稳定安全版（防呆 + 8K→2K修复 + 充电不乱跳）\",\n" +
             "      \"date\": \"2026-12-19\",\n" +
             "      \"type\": \"custom\",\n" +
-            "      \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.06_livehook_persist.exe\",\n" +
+            "      \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.09.00_livehook_persist.exe\",\n" +
             "      \"sha256\": \"" + lhSha + "\",\n" +
             "      \"notes\": [\n" +
             "        \"【紧急修复】移除 v1.07.02/04 中 HID 回调误调 0x08090AB8 导致的鼠标协议线程死锁问题，严格对齐原厂单寄存器 SPI 读写路径。\",\n" +
@@ -283,13 +283,13 @@ class PatchBuilderV7
             "  ],\n" +
             "  \"rollback\": {\n" +
             "    \"targetStockVersion\": \"1.04.01\",\n" +
-            "    \"updaterCompareVersion\": \"1.07.07\",\n" +
+            "    \"updaterCompareVersion\": \"1.09.01\",\n" +
             "    \"title\": \"撤销更新 · 无损回滚至原厂固件 v1.04.01\",\n" +
-            "    \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.07_StockRollback.exe\",\n" +
+            "    \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.09.01_StockRollback.exe\",\n" +
             "    \"sha256\": \"" + rbSha + "\",\n" +
             "    \"notes\": [\n" +
             "      \"内嵌与雷蛇官方 v1.04.01_r1 逐字节完全一致的原厂 Suit2.bin 鼠标固件镜像。\",\n" +
-            "      \"可将任意 <= 1.07.06 的自定义 Livehook 固件一键还原为纯原厂 1.04.01 状态。\",\n" +
+            "      \"可将任意 <= 1.09.00 的自定义 Livehook 固件一键还原为纯原厂 1.04.01 状态。\",\n" +
             "      \"刷写前请务必切换为 USB 有线直连（PID 0x00E5），过程中切勿拔线。\"\n" +
             "    ]\n" +
             "  }\n" +
@@ -715,7 +715,7 @@ class PatchBuilderV7
 
     static void VerifyPatchedSuit2(byte[] s2, int payloadLen, uint modeHookRt, uint[] modeDispatchRts)
     {
-        Console.WriteLine("=== Static Verification of Suit2_v1.07.06_persist.bin ===");
+        Console.WriteLine("=== Static Verification of Suit2_v1.09.00_persist.bin ===");
         foreach (uint callRt in MODE_SLEEP_CALLS)
         {
             int off = (int)(callRt - FLASH_BASE);
