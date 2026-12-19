@@ -67,7 +67,7 @@ namespace ViperConfig4
                 f.Location = new System.Drawing.Point(-3000, -3000);
                 f.Show();
                 Application.DoEvents();
-                for (int i = 0; i < 5; i++)
+                for (int i = 0; i < MainForm.PageCount; i++)
                 {
                     f.SelectTabForCapture(i);
                     Application.DoEvents();

@@ -159,13 +159,8 @@ namespace ViperConfig4
             {
                 using (var dlg = new Form())
                 {
-                    Color bg = Color.FromArgb(17, 20, 24);
-                    Color inputBg = Color.FromArgb(24, 29, 36);
-                    Color txt = Color.FromArgb(236, 242, 248);
-                    Color muted = Color.FromArgb(148, 162, 178);
-                    Color green = Color.FromArgb(0, 230, 118);
-                    Color cyan = Color.FromArgb(56, 189, 248);
-                    Color errCol = Color.FromArgb(239, 83, 80);
+                    Ui.DarkChrome(dlg);
+                    Color bg = Ui.Canvas, inputBg = Ui.Field, txt = Ui.Ink, muted = Ui.Muted, errCol = Ui.Error;
 
                     dlg.Text = zh ? "提交错误日志 · ViperConfig 4" : "Submit Error Log · ViperConfig 4";
                     dlg.ClientSize = new Size(640, 500);
@@ -175,62 +170,46 @@ namespace ViperConfig4
                     dlg.StartPosition = (owner != null) ? FormStartPosition.CenterParent : FormStartPosition.CenterScreen;
                     dlg.BackColor = bg;
                     dlg.ForeColor = txt;
-                    dlg.Font = new Font("Microsoft YaHei UI", 9.0f);
+                    dlg.Font = Ui.Font(14);
 
                     var lblTop = new Label
                     {
                         Text = string.IsNullOrEmpty(banner)
-                            ? (zh ? "遇到报错或异常时，可在此预览并提交脱敏诊断日志（不含任何个人隐私/密码）。"
-                                  : "Review and submit a sanitized diagnostic log (no personal data or secrets).")
+                            ? (zh ? "问题反馈" : "Report an issue")
                             : banner,
                         Location = new Point(18, 14), Size = new Size(604, 34),
                         ForeColor = (triggerEx != null) ? errCol : txt,
-                        Font = new Font("Microsoft YaHei UI", 9.2f, (triggerEx != null) ? FontStyle.Bold : FontStyle.Regular)
+                        Font = Ui.Font(triggerEx != null ? 13 : 19, true)
                     };
 
                     var lblNote = new Label
                     {
-                        Text = zh ? "问题描述（可选，例如：刚才点击了哪个按钮/做了什么操作）："
-                                  : "What were you doing? (optional):",
-                        Location = new Point(18, 52), AutoSize = true, ForeColor = muted, Font = new Font("Microsoft YaHei UI", 8.4f)
+                        Text = zh ? "问题描述（选填）" : "Description (optional)",
+                        Location = new Point(18, 52), AutoSize = true, ForeColor = muted, Font = Ui.Font(13)
                     };
                     var txtNote = new TextBox
                     {
                         Location = new Point(18, 72), Size = new Size(604, 52),
-                        Multiline = true, BackColor = inputBg, ForeColor = txt, BorderStyle = BorderStyle.FixedSingle
+                        Multiline = true, BackColor = inputBg, ForeColor = txt, BorderStyle = BorderStyle.None
                     };
 
                     var lblPrev = new Label
                     {
-                        Text = zh ? "将要提交的脱敏日志预览：" : "Sanitized log preview:",
-                        Location = new Point(18, 132), AutoSize = true, ForeColor = muted, Font = new Font("Microsoft YaHei UI", 8.4f)
+                        Text = zh ? "脱敏日志预览 · 打开 GitHub 时将附带问题描述和日志" : "Sanitized log · Opening GitHub includes your description and log",
+                        Location = new Point(18, 132), AutoSize = true, ForeColor = muted, Font = Ui.Font(13)
                     };
                     var txtLog = new TextBox
                     {
                         Location = new Point(18, 152), Size = new Size(604, 276),
                         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
-                        BackColor = Color.FromArgb(12, 15, 19), ForeColor = Color.FromArgb(204, 218, 232),
-                        BorderStyle = BorderStyle.FixedSingle, Font = new Font("Consolas", 8.4f),
+                        BackColor = Ui.Panel, ForeColor = Ui.Ink,
+                        BorderStyle = BorderStyle.None, Font = new Font("Consolas", 13, GraphicsUnit.Pixel),
                         Text = BuildDiagnosticBundle("", triggerEx)
                     };
                     txtNote.TextChanged += (s, e) => { txtLog.Text = BuildDiagnosticBundle(txtNote.Text, triggerEx); };
 
-                    Func<string, int, int, Color, Button> mkBtn = (label, x, w, accent) =>
-                    {
-                        var b = new Button
-                        {
-                            Text = label, Location = new Point(x, 442), Size = new Size(w, 38),
-                            FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(28, 34, 42),
-                            ForeColor = accent, Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold),
-                            Cursor = Cursors.Hand
-                        };
-                        b.FlatAppearance.BorderColor = accent;
-                        b.FlatAppearance.BorderSize = 1;
-                        return b;
-                    };
-
-                    var btnGh = mkBtn(zh ? "去 GitHub 提交 Issue" : "Open GitHub Issue", 18, 196, green);
-                    btnGh.BackColor = Color.FromArgb(20, 56, 40);
+                    var btnGh = new UiButton { Text = zh ? "打开 GitHub" : "Open GitHub", Glyph = "external-link",
+                        Primary = true, Bounds = new Rectangle(18, 442, 175, 38) };
                     btnGh.Click += (s, e) =>
                     {
                         string full = BuildDiagnosticBundle(txtNote.Text, triggerEx);
@@ -241,23 +220,19 @@ namespace ViperConfig4
                         string body = "### 问题描述\n" + (string.IsNullOrWhiteSpace(txtNote.Text) ? "(请简述复现步骤)" : txtNote.Text.Trim()) + "\n\n### 诊断日志\n```text\n" + snippet + "\n```";
                         string url = REPO_ISSUES_NEW + "?title=" + Uri.EscapeDataString(title) + "&body=" + Uri.EscapeDataString(body);
                         try { Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true }); } catch { }
-                        MessageBox.Show(dlg,
-                            zh ? "完整日志已复制到剪贴板，并已打开 GitHub Issue 页面！\n如果日志较长被截断，直接在页面里 Ctrl+V 粘贴完整日志即可。"
-                               : "Full log copied to clipboard and GitHub Issue page opened!",
-                            "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        lblPrev.Text = zh ? "完整日志已复制，长日志可能需要手动粘贴" : "Full log copied. Long logs may need to be pasted.";
                     };
 
-                    var btnCopy = mkBtn(zh ? "复制日志 (QQ群 572340722)" : "Copy Log (QQ 572340722)", 224, 210, cyan);
+                    var btnCopy = new UiButton { Text = zh ? "复制日志" : "Copy log", Glyph = "copy", Bounds = new Rectangle(203, 442, 140, 38) };
                     btnCopy.Click += (s, e) =>
                     {
-                        try { Clipboard.SetText(BuildDiagnosticBundle(txtNote.Text, triggerEx)); } catch { }
-                        MessageBox.Show(dlg,
-                            zh ? "✓ 已复制完整脱敏日志！\n欢迎直接粘贴发送到官方 QQ 交流群：" + QQ_GROUP
-                               : "✓ Full log copied! You can paste it in QQ Group: " + QQ_GROUP,
-                            "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        try {
+                            Clipboard.SetText(BuildDiagnosticBundle(txtNote.Text, triggerEx));
+                            lblPrev.Text = (zh ? "已复制 · QQ 群 " : "Copied · QQ group ") + QQ_GROUP;
+                        } catch (Exception ex) { lblPrev.Text = ex.Message; }
                     };
 
-                    var btnSave = mkBtn(zh ? "导出 .txt" : "Save .txt", 444, 96, txt);
+                    var btnSave = new UiButton { Text = zh ? "导出 .txt" : "Save .txt", Glyph = "download", Bounds = new Rectangle(353, 442, 133, 38) };
                     btnSave.Click += (s, e) =>
                     {
                         using (var sfd = new SaveFileDialog { Filter = "Log (*.txt)|*.txt", FileName = "ViperConfig4_ErrorLog_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt" })
@@ -267,14 +242,14 @@ namespace ViperConfig4
                                 try
                                 {
                                     File.WriteAllText(sfd.FileName, BuildDiagnosticBundle(txtNote.Text, triggerEx), Encoding.UTF8);
-                                    MessageBox.Show(dlg, zh ? "✓ 已导出日志文件！" : "✓ Log exported!", "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                                    lblPrev.Text = zh ? "已导出日志" : "Log exported";
                                 }
                                 catch (Exception ex) { MessageBox.Show(dlg, ex.Message, "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Error); }
                             }
                         }
                     };
 
-                    var btnClose = mkBtn(zh ? "关闭" : "Close", 548, 74, muted);
+                    var btnClose = new UiButton { Text = zh ? "关闭" : "Close", Bounds = new Rectangle(530, 442, 92, 38) };
                     btnClose.Click += (s, e) => dlg.Close();
 
                     dlg.Controls.AddRange(new Control[] { lblTop, lblNote, txtNote, lblPrev, txtLog, btnGh, btnCopy, btnSave, btnClose });

@@ -14,6 +14,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -23,8 +24,7 @@ namespace ViperConfig4
 {
     public partial class MainForm
     {
-        static readonly Color C_CYAN = Color.FromArgb(56, 189, 248);
-        static readonly Color C_AMBER = Color.FromArgb(255, 183, 77);
+        static readonly Color C_CYAN = Ui.Ink;
         Button _btnBugReport;
 
         // === 6 键板载定义控件 ===
@@ -34,29 +34,28 @@ namespace ViperConfig4
 
         // === 软件宏引擎与控件 ===
         readonly MacroEngine _macroEngine = new MacroEngine();
-        ToggleSwitch _tglMacroMaster;
+        UiCheck _tglMacroMaster;
+        Panel _macroEditor, _emptyMacros, _macroLibrary;
+        UiButton _duplicateMacro, _deleteMacro;
         Label _lblMacroMaster;
         CheckBox _chkMacroAdv;
         CheckBox _chkMacroRealDelay;
-        Button _btnMacroRec;
+        UiButton _btnMacroRec;
         ListBox _lbMacros;
         ListBox _lbSteps;
         TextBox _txtMacroName;
         ComboBox _cmbMacroTrig;
         ComboBox _cmbMacroMode;
-        NumericUpDown _numMacroRepeat;
+        UiNumber _numMacroRepeat;
         CheckBox _chkMacroSuppress;
         Panel _pnlMacroAdv;
         ComboBox _cmbAdvKind;
-        NumericUpDown _numAdvJitter;
+        UiNumber _numAdvJitter;
         ComboBox _cmbAddKey;
-        NumericUpDown _numAddDelay;
+        UiNumber _numAddDelay;
         bool _suppressMacroUi;
         NotifyIcon _trayIcon;
         bool _trayBalloonShown;
-
-        // === 鼠标灵敏度配对（已迁移至独立向导 SensitivityMatcherDialog） ===
-        CheckBox _chkMatchActive = null;
 
         // === 按钮动作定义项 ===
         sealed class BtnActionItem
@@ -139,16 +138,6 @@ namespace ViperConfig4
             }
         }
 
-        static ComboBox MakeDarkCombo(Point loc, int w)
-        {
-            return new ComboBox
-            {
-                Location = loc, Width = w, DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(30, 36, 44), ForeColor = Color.FromArgb(236, 241, 246),
-                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 8.8f)
-            };
-        }
-
         void InitKeysAndMacrosLifecycle()
         {
             ErrorReporter.SetContextProvider(() =>
@@ -201,7 +190,7 @@ namespace ViperConfig4
             }
             FormClosing += (s, e) =>
             {
-                ToggleRawInput(false);
+                SetSampling(false);
                 _macroEngine.SaveToDefault();
                 _macroEngine.Dispose();
                 if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
@@ -216,207 +205,253 @@ namespace ViperConfig4
             if (_trayIcon != null) _trayIcon.Visible = false;
         }
 
-        // ====================================================================
-        // 页面 2：6 键板载定义 + 基础/高级软件宏
-        // ====================================================================
-        void BuildPageKeysAndMacros(Panel p)
+        readonly UiButton[] _pins = new UiButton[8];
+        int _selectedKey;
+        bool _hyper;
+        Label _keyLabel;
+        Panel _diagram;
+
+        string ReadBinding(int index)
         {
-            // Card 1: 6 键板载定义
-            var cKeys = new CardPanel
+            if (!_hyper && index < 6) return _cmbBtnAct[index].Text;
+            if (!_snap.ButtonsValid) return L("未读取", "Unavailable");
+            int slot = Array.IndexOf(_snap.ButtonIds, ViperTransport.ValidButtonIds[index]);
+            if (slot < 0) return "-";
+            var rec = _snap.ButtonRecords[_hyper ? 1 : 0, slot];
+            if (rec == null || rec.Length < 4) return "-";
+            for (int i = 0; i < 5; i++)
+                foreach (var a in GetCategoryActions(i))
+                    if (a.Rec[0] == rec[0] && a.Rec[2] == rec[2] && a.Rec[3] == rec[3]) return a.Label(_zh);
+            return BitConverter.ToString(rec);
+        }
+
+        void SelectBinding(int key)
+        {
+            _selectedKey = key;
+            var names = _zh ? new[] { "左键", "右键", "中键", "侧键 4", "侧键 5", "底部 DPI", "向上滚动", "向下滚动" }
+                : new[] { "Left button", "Right button", "Middle button", "Button 4", "Button 5", "DPI button", "Scroll up", "Scroll down" };
+            for (int i = 0; i < 8; i++)
             {
-                Location = new Point(0, 0), Size = new Size(CARD_W, 252),
-                CardTitle = L("6 键板载自定义（断电/换电脑生效）", "6-Button Onboard Remap (Flash Persistent)"),
-                CardSubtitle = L("直接写入 Profile 1 板载 Flash · 至少保留一个左键防锁死", "Writes Profile 1 onboard Flash · Keeps at least one Left Click")
-            };
-            var btnRead = MakeMiniBtn(L("重新读取", "Read"), new Point(CARD_W - 332, 42), 86);
-            btnRead.Click += (s, e) => { if (_previewMode) LoadPreviewData(); else ConnectSelectedDevice(); BindButtonsToUi(); };
-            var btnDef = MakeMiniBtn(L("恢复默认", "Defaults"), new Point(CARD_W - 238, 42), 86);
-            btnDef.Click += (s, e) => ResetSixButtonsToDefaultUi();
-            var btnSave = MakeMiniBtn(L("写入板载 Flash", "Save to Flash"), new Point(CARD_W - 144, 42), 128);
-            btnSave.BackColor = C_ACCENTD; btnSave.ForeColor = C_ACCENT;
-            btnSave.FlatAppearance.BorderColor = C_ACCENT;
-            btnSave.Click += (s, e) => SaveSixButtonsToMouse();
-            cKeys.Controls.AddRange(new Control[] { btnRead, btnDef, btnSave });
+                _pins[i].Selected = i == key;
+                _pins[i].Text = ReadBinding(i);
+                _pins[i].Glyph = i >= 6 && !_hyper ? "lock-keyhole" : null;
+                _pins[i].Invalidate();
+                Tip(_pins[i], names[i] + " · " + _pins[i].Text);
+                if (i < 6) _cmbBtnCat[i].Visible = _cmbBtnAct[i].Visible = !_hyper && i == key;
+            }
+            bool locked = key >= 6 || _hyper;
+            _keyLabel.Width = locked ? 489 : 138;
+            _keyLabel.Text = locked ? names[key] + "   /   " + ReadBinding(key) + L("  ·  只读", "  ·  Read only") : names[key];
+            _diagram.Invalidate();
+        }
 
-            string[] btnNames = {
-                L("① 左键 (0x01)", "1. Left (0x01)"),
-                L("② 右键 (0x02)", "2. Right (0x02)"),
-                L("③ 中键 (0x03)", "3. Middle (0x03)"),
-                L("④ 侧键后退 (0x04)", "4. Back (0x04)"),
-                L("⑤ 侧键前进 (0x05)", "5. Forward (0x05)"),
-                L("⑥ 底部 DPI (0x60)", "6. DPI Btn (0x60)"),
+        void BuildPageKeysAndMacros(Panel p, Panel macros)
+        {
+            var map = _diagram = new BufferedPanel { Bounds = new Rectangle(0, 0, CARD_W, 346) };
+            p.Controls.Add(map);
+            int[] order = { 0, 2, 4, 3, 1, 6, 7, 5 };
+            var anchors = new[] { new Point(401,58), new Point(477,58), new Point(440,88), new Point(365,199),
+                new Point(365,146), new Point(502,232), new Point(449,73), new Point(449,103) };
+            int hover = -1;
+            map.Paint += (s,e) => {
+                var g = e.Graphics;
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.DrawImage(Ui.MouseImage, new Rectangle(363,17,155,308), 0, 0, 155, 308, GraphicsUnit.Pixel);
+                for (int j = 0; j < 8; j++)
+                {
+                    int i = order[j];
+                    bool left = j < 4;
+                    int y = 37 + (j%4)*75;
+                    Point a = anchors[i], b = new Point(left ? 235 : 645, y);
+                    Color color = hover == i || _selectedKey == i ? Ui.Green : Ui.Gray(113);
+                    using (var pen = new Pen(color, hover == i || _selectedKey == i ? 1.6f : 1f))
+                        g.DrawLines(pen, new[] { a, new Point(left ? 302 : 578, y), b });
+                    using (var brush = new SolidBrush(color))
+                    {
+                        g.FillEllipse(brush, a.X-3, a.Y-3, 6, 6);
+                        g.FillEllipse(brush, b.X-3, b.Y-3, 6, 6);
+                    }
+                }
             };
-            string[] cats = { L("鼠标按键", "Mouse"), L("DPI 切换", "DPI"), L("键盘单键", "Keyboard"), L("多媒体", "Media"), L("禁用/特殊", "Special") };
-
-            int colW = (CARD_W - 44) / 2;
+            Func<Point,int> hit = pt => {
+                for (int i = 0; i < anchors.Length; i++)
+                    if (Math.Abs(anchors[i].X-pt.X) < 13 && Math.Abs(anchors[i].Y-pt.Y) < 13) return i;
+                if (pt.X > 368 && pt.X < 513 && pt.Y > 23 && pt.Y < 159) return pt.X < 440 ? 0 : 1;
+                return -1;
+            };
+            Action<int> highlight = id => {
+                if (hover == id) return;
+                hover = id;
+                map.Cursor = id < 0 ? Cursors.Default : Cursors.Hand;
+                map.Invalidate();
+            };
+            map.MouseMove += (s,e) => highlight(hit(e.Location));
+            map.MouseLeave += (s,e) => highlight(-1);
+            map.MouseClick += (s,e) => { int id = hit(e.Location); if (id >= 0) SelectBinding(id); };
+            for (int j = 0; j < 8; j++)
+            {
+                int i = order[j];
+                var b = ActionButton(map, "", null, j < 4 ? 0 : 661, 16 + (j%4)*75, 219, () => SelectBinding(i));
+                b.Height = 42;
+                b.Font = Ui.Font(16);
+                b.TextAlign = j < 4 ? ContentAlignment.MiddleRight : ContentAlignment.MiddleLeft;
+                b.MouseEnter += (s,e) => highlight(i);
+                b.MouseLeave += (s,e) => highlight(-1);
+                _pins[i] = b;
+            }
+            var layers = new Panel { Bounds = new Rectangle(316, 354, 248, 48) };
+            layers.Paint += (s,e) => Ui.Box(e.Graphics, layers.ClientRectangle, 24, Ui.Canvas, Ui.Gray(92));
+            p.Controls.Add(layers);
+            var standard = MakeMiniBtn(L("标准", "Standard"), new Point(5, 5), 103);
+            var hyper = MakeMiniBtn("Hypershift", new Point(111, 5), 132);
+            standard.Segment = hyper.Segment = true;
+            standard.Height = hyper.Height = 38;
+            standard.Font = hyper.Font = Ui.Font(16);
+            hyper.Glyph = "lock-keyhole";
+            standard.Selected = !_hyper;
+            hyper.Selected = _hyper;
+            layers.Controls.AddRange(new Control[] { standard, hyper });
+            var editor = Surface(p, 0, 446, CARD_W, 98, null);
+            _keyLabel = Caption(editor, "", 16, 32, 138, 32, 14, true);
+            _keyLabel.ForeColor = Ui.Green;
+            var groups = new[] { L("鼠标", "Mouse"), "DPI", L("键盘", "Keyboard"), L("媒体", "Media"), L("特殊", "Special") };
             for (int i = 0; i < 6; i++)
             {
-                int row = i % 3;
-                int col = i / 3;
-                int x = 16 + col * (colW + 12);
-                int y = 84 + row * 48;
-                cKeys.Controls.Add(new Label
-                {
-                    Text = btnNames[i], Location = new Point(x, y + 6), Size = new Size(126, 22),
-                    ForeColor = C_TEXT, Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
-                });
                 int idx = i;
-                var cbCat = MakeDarkCombo(new Point(x + 128, y + 2), 96);
-                cbCat.Items.AddRange(cats);
-                var cbAct = MakeDarkCombo(new Point(x + 230, y + 2), colW - 236);
-                cbCat.SelectedIndexChanged += (s, e) => { if (!_suppressBtnUi) PopulateActionCombo(idx, cbCat.SelectedIndex, null); };
-                _cmbBtnCat[i] = cbCat;
-                _cmbBtnAct[i] = cbAct;
-                cKeys.Controls.AddRange(new Control[] { cbCat, cbAct });
+                var cat = Combo(editor, 158, 33, 139, groups);
+                var act = Combo(editor, 308, 33, 195);
+                _cmbBtnCat[i] = cat; _cmbBtnAct[i] = act;
+                cat.SelectedIndexChanged += (s,e) => { if (!_suppressBtnUi) PopulateActionCombo(idx, cat.SelectedIndex, null); };
+                act.SelectedIndexChanged += (s,e) => { if (!_loadingUi && !_suppressBtnUi && act.SelectedIndex >= 0) SelectBinding(idx); };
             }
-            cKeys.Controls.Add(new Label
-            {
-                Text = L("提示：如需将中键/侧键绑定下方软件宏，请保持对应按键为默认「中键 / 侧键后退 / 侧键前进」，勿改为禁用。",
-                         "Tip: Keep Middle/Side buttons on default mouse codes when binding software macros below."),
-                Location = new Point(16, 228), Size = new Size(CARD_W - 32, 18),
-                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.8f)
-            });
-            p.Controls.Add(cKeys);
-
-            // Card 2: 基础 + 高级软件宏
-            var cMac = new CardPanel
-            {
-                Location = new Point(0, 264), Size = new Size(CARD_W, 430),
-                CardTitle = L("基础 + 高级软件宏（驱动端 · 支持托盘运行）", "Basic & Advanced Macros (Software · Tray Mode)"),
-                CardSubtitle = L("支持录制、手动编辑、随机抖动、单次/按住循环/切换 · 按 Pause 键紧急停止全部宏",
-                                 "Record, edit, jitter ±ms, once/hold/toggle · Press Pause to emergency stop")
+            ActionButton(editor, "", "refresh-cw", 516, 33, 36, ConnectSelectedDevice, L("重新读取", "Read device"));
+            var reset = ActionButton(editor, L("恢复默认", "Defaults"), "rotate-ccw", 563, 33, 115, ResetSixButtonsToDefaultUi);
+            var save = ActionButton(editor, L("写入板载", "Save to Flash"), "save", 690, 30, 170, SaveSixButtonsToMouse,
+                L("写入配置 1，至少保留一个左键", "Profile 1 must retain at least one left click."), true);
+            save.Height = 38;
+            Action<bool> layer = shift => {
+                hyper.Selected = _hyper = shift;
+                standard.Selected = save.Enabled = reset.Enabled = !shift;
+                SelectBinding(_selectedKey);
             };
-            _tglMacroMaster = new ToggleSwitch { Location = new Point(16, 48), Size = new Size(46, 24), Checked = _macroEngine.Enabled };
-            _tglMacroMaster.CheckedChanged += (s, e) => { _macroEngine.SetEnabled(_tglMacroMaster.Checked); SyncMacroMasterUi(); };
-            _lblMacroMaster = new Label { Location = new Point(68, 50), Size = new Size(150, 20), Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold) };
-            _chkMacroAdv = new CheckBox { Text = L("高级模式", "Advanced"), Location = new Point(226, 49), AutoSize = true, ForeColor = C_CYAN, Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold) };
-            _chkMacroAdv.CheckedChanged += (s, e) => { if (_pnlMacroAdv != null) _pnlMacroAdv.Visible = _chkMacroAdv.Checked; };
-            _chkMacroRealDelay = new CheckBox { Text = L("录制真实间隔", "Real Delay"), Location = new Point(320, 49), AutoSize = true, Checked = true, ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.5f) };
+            standard.Click += (s,e) => layer(false);
+            hyper.Click += (s,e) => layer(true);
+            BindButtonsToUi();
+            layer(_hyper);
+            BuildMacros(macros);
+        }
 
-            _btnMacroRec = MakeMiniBtn(L("● 开始录制", "● Record"), new Point(CARD_W - 418, 44), 104);
-            _btnMacroRec.BackColor = Color.FromArgb(62, 22, 28); _btnMacroRec.ForeColor = C_ERR;
-            _btnMacroRec.FlatAppearance.BorderColor = C_ERR;
-            _btnMacroRec.Click += (s, e) => ToggleMacroRecording();
-
-            var btnImp = MakeMiniBtn(L("导入", "Import"), new Point(CARD_W - 306, 44), 68);
-            btnImp.Click += (s, e) => ImportMacros();
-            var btnExp = MakeMiniBtn(L("导出", "Export"), new Point(CARD_W - 230, 44), 68);
-            btnExp.Click += (s, e) => ExportMacros();
-            var btnSaveM = MakeMiniBtn(L("保存宏配置", "Save Macros"), new Point(CARD_W - 154, 44), 138);
-            btnSaveM.BackColor = C_ACCENTD; btnSaveM.ForeColor = C_ACCENT; btnSaveM.FlatAppearance.BorderColor = C_ACCENT;
-            btnSaveM.Click += (s, e) => { _macroEngine.SaveToDefault(); SetStatus(L("✓ 已保存宏配置到 macros.v4m", "✓ Saved macros.v4m"), C_ACCENT); };
-            cMac.Controls.AddRange(new Control[] { _tglMacroMaster, _lblMacroMaster, _chkMacroAdv, _chkMacroRealDelay, _btnMacroRec, btnImp, btnExp, btnSaveM });
-
-            // 左侧：宏列表
-            _lbMacros = new ListBox
-            {
-                Location = new Point(16, 86), Size = new Size(192, 268),
-                BackColor = Color.FromArgb(18, 22, 28), ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Microsoft YaHei UI", 9.0f), IntegralHeight = false
+        static ListBox List(Control parent, int x, int y, int w, int h)
+        {
+            var list = new ListBox { Bounds = new Rectangle(x,y,w,h), BorderStyle = BorderStyle.None,
+                BackColor = Ui.Panel, ForeColor = Ui.Ink, Font = Ui.Font(13), IntegralHeight = false,
+                DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = 34 };
+            list.DrawItem += (s,e) => {
+                if (e.Index < 0) return;
+                bool selected = (e.State & DrawItemState.Selected) != 0;
+                using (var br = new SolidBrush(selected ? Ui.Tint : Ui.Panel)) e.Graphics.FillRectangle(br, e.Bounds);
+                TextRenderer.DrawText(e.Graphics, list.Items[e.Index].ToString(), list.Font,
+                    Rectangle.Inflate(e.Bounds, -10, 0), selected ? Ui.Green : Ui.Ink, Ui.TextFlags);
             };
-            _lbMacros.SelectedIndexChanged += (s, e) => { if (!_suppressMacroUi) BindSelectedMacroToUi(); };
-            var btnNewM = MakeMiniBtn(L("+ 新建", "+ New"), new Point(16, 360), 62);
-            btnNewM.Click += (s, e) => {
+            parent.Controls.Add(list);
+            return list;
+        }
+
+        void BuildMacros(Panel p)
+        {
+            _tglMacroMaster = Switch(p, "", 0, 2, 42, _macroEngine.Enabled);
+            _tglMacroMaster.AccessibleName = L("宏引擎", "Macro engine");
+            _tglMacroMaster.CheckedChanged += (s,e) => { _macroEngine.SetEnabled(_tglMacroMaster.Checked); SyncMacroMasterUi(); };
+            _lblMacroMaster = Caption(p, "", 50, 0, 340, 32, 14, true);
+            ActionButton(p, "", "folder-open", 598, 0, 34, ImportMacros, L("导入宏", "Import macros"));
+            ActionButton(p, "", "download", 641, 0, 34, ExportMacros, L("导出宏", "Export macros"));
+            ActionButton(p, L("保存宏", "Save macros"), "save", 714, 0, 166, () => {
+                _macroEngine.SaveToDefault();
+                SetStatus(L("已保存宏配置", "Macros saved"), C_ACCENT);
+            }, null, true);
+            Rule(p, 0, 54, CARD_W);
+            Action create = () => {
                 _macroEngine.Macros.Add(new MacroDef { Name = L("宏 ", "Macro ") + (_macroEngine.Macros.Count + 1) });
                 RefreshMacroList(_macroEngine.Macros.Count - 1);
+                _txtMacroName.Focus();
+                _txtMacroName.SelectAll();
             };
-            var btnDupM = MakeMiniBtn(L("复制", "Dup"), new Point(82, 360), 60);
-            btnDupM.Click += (s, e) => {
+            _macroLibrary = new Panel { Bounds = new Rectangle(0, 76, 206, 435) };
+            p.Controls.Add(_macroLibrary);
+            ActionButton(_macroLibrary, L("新建", "New"), "plus", 0, 0, 108, create);
+            _duplicateMacro = ActionButton(_macroLibrary, "", "copy", 130, 0, 34, () => {
                 var cur = CurrentMacro(); if (cur == null) return;
                 var cp = cur.Clone(); cp.Name += " (2)"; cp.TriggerButton = 0;
                 _macroEngine.Macros.Add(cp);
                 RefreshMacroList(_macroEngine.Macros.Count - 1);
-            };
-            var btnDelM = MakeMiniBtn(L("删除", "Del"), new Point(146, 360), 62);
-            btnDelM.Click += (s, e) => {
+            }, L("复制宏", "Duplicate macro"));
+            _deleteMacro = ActionButton(_macroLibrary, "", "trash-2", 171, 0, 34, () => {
                 int i = _lbMacros.SelectedIndex; if (i < 0) return;
                 _macroEngine.Macros.RemoveAt(i);
                 RefreshMacroList(Math.Min(i, _macroEngine.Macros.Count - 1));
-            };
-            cMac.Controls.AddRange(new Control[] { _lbMacros, btnNewM, btnDupM, btnDelM });
-
-            // 右侧：宏属性
-            int rx = 222;
-            int rw = CARD_W - rx - 16;
-            cMac.Controls.Add(new Label { Text = L("名称", "Name"), Location = new Point(rx, 88), Size = new Size(40, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f) });
-            _txtMacroName = new TextBox { Location = new Point(rx + 42, 85), Width = 148, BackColor = C_INPUT, ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle };
-            _txtMacroName.TextChanged += (s, e) => ApplyMacroMetaFromUi();
-
-            cMac.Controls.Add(new Label { Text = L("触发键", "Trigger"), Location = new Point(rx + 200, 88), Size = new Size(48, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f) });
-            _cmbMacroTrig = MakeDarkCombo(new Point(rx + 248, 84), 108);
-            _cmbMacroTrig.Items.AddRange(new object[] { L("不绑定", "None"), L("中键", "Middle"), L("侧键后退", "Side Back"), L("侧键前进", "Side Fwd") });
-            _cmbMacroTrig.SelectedIndexChanged += (s, e) => ApplyMacroMetaFromUi();
-
-            cMac.Controls.Add(new Label { Text = L("模式", "Mode"), Location = new Point(rx + 366, 88), Size = new Size(38, 20), ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f) });
-            _cmbMacroMode = MakeDarkCombo(new Point(rx + 404, 84), 98);
-            _cmbMacroMode.Items.AddRange(new object[] { L("单次/定次", "Repeat N"), L("按住循环", "Hold Loop"), L("切换开/关", "Toggle") });
-            _cmbMacroMode.SelectedIndexChanged += (s, e) => ApplyMacroMetaFromUi();
-
-            _numMacroRepeat = new NumericUpDown { Location = new Point(rx + 510, 85), Width = 52, Minimum = 1, Maximum = 999, Value = 1, BackColor = C_INPUT, ForeColor = C_TEXT };
-            _numMacroRepeat.ValueChanged += (s, e) => ApplyMacroMetaFromUi();
-            _chkMacroSuppress = new CheckBox { Text = L("屏蔽原键", "Block Orig"), Location = new Point(rx, 114), AutoSize = true, ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f) };
-            _chkMacroSuppress.CheckedChanged += (s, e) => ApplyMacroMetaFromUi();
-            cMac.Controls.AddRange(new Control[] { _txtMacroName, _cmbMacroTrig, _cmbMacroMode, _numMacroRepeat, _chkMacroSuppress });
-
-            // 步骤列表
-            _lbSteps = new ListBox
-            {
-                Location = new Point(rx, 138), Size = new Size(rw, 174),
-                BackColor = Color.FromArgb(16, 20, 26), ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
-                Font = new Font("Consolas", 9.0f), IntegralHeight = false
-            };
-            cMac.Controls.Add(_lbSteps);
-
-            // 基础步骤工具栏
-            _cmbAddKey = MakeDarkCombo(new Point(rx, 318), 96);
-            PopulateVkCombo(_cmbAddKey);
-            var btnAddK = MakeMiniBtn(L("+ 按键", "+ Key"), new Point(rx + 100, 316), 66);
-            btnAddK.Click += (s, e) => AddKeyStep();
-            _numAddDelay = new NumericUpDown { Location = new Point(rx + 172, 319), Width = 62, Minimum = 1, Maximum = 30000, Value = 50, BackColor = C_INPUT, ForeColor = C_TEXT };
-            var btnAddD = MakeMiniBtn(L("+ 延迟ms", "+ Delay"), new Point(rx + 238, 316), 74);
-            btnAddD.Click += (s, e) => AddDelayStep();
-            var btnUp = MakeMiniBtn("↑", new Point(rx + 318, 316), 34);
-            btnUp.Click += (s, e) => MoveStep(-1);
-            var btnDn = MakeMiniBtn("↓", new Point(rx + 356, 316), 34);
-            btnDn.Click += (s, e) => MoveStep(1);
-            var btnDelS = MakeMiniBtn(L("删步", "Del"), new Point(rx + 394, 316), 52);
-            btnDelS.Click += (s, e) => DeleteStep();
-            var btnClrS = MakeMiniBtn(L("清空", "Clr"), new Point(rx + 450, 316), 50);
-            btnClrS.Click += (s, e) => { var cur = CurrentMacro(); if (cur != null) { cur.Steps.Clear(); RefreshStepsList(-1); } };
-            var btnTest = MakeMiniBtn(L("测试", "Test"), new Point(rx + 504, 316), rw - 504);
-            btnTest.ForeColor = C_CYAN;
-            btnTest.Click += (s, e) => { var cur = CurrentMacro(); if (cur != null) _macroEngine.TestPlay(cur); };
-            cMac.Controls.AddRange(new Control[] { _cmbAddKey, btnAddK, _numAddDelay, btnAddD, btnUp, btnDn, btnDelS, btnClrS, btnTest });
-
-            // 高级工具栏（默认隐藏，勾选高级模式展开）
-            _pnlMacroAdv = new Panel { Location = new Point(rx, 352), Size = new Size(rw, 36), BackColor = Color.FromArgb(20, 28, 36), Visible = false };
-            _cmbAdvKind = MakeDarkCombo(new Point(6, 5), 112);
-            _cmbAdvKind.Items.AddRange(new object[] { "Key Tap", "Key Down", "Key Up", "Mouse Left", "Mouse Right" });
-            _cmbAdvKind.SelectedIndex = 0;
-            _pnlMacroAdv.Controls.Add(new Label { Text = L("抖动±ms", "Jitter"), Location = new Point(126, 9), Size = new Size(54, 18), ForeColor = C_CYAN, Font = new Font("Microsoft YaHei UI", 8.0f) });
-            _numAdvJitter = new NumericUpDown { Location = new Point(182, 6), Width = 54, Minimum = 0, Maximum = 500, Value = 0, BackColor = C_INPUT, ForeColor = C_TEXT };
-            var btnFast = MakeMiniBtn("×0.8", new Point(246, 3), 50);
-            btnFast.Click += (s, e) => ScaleAllDelays(0.8);
-            var btnSlow = MakeMiniBtn("×1.2", new Point(300, 3), 50);
-            btnSlow.Click += (s, e) => ScaleAllDelays(1.2);
-            var btnAddM = MakeMiniBtn(L("+ 按此类型添加", "+ Add Event"), new Point(358, 3), 120);
-            btnAddM.ForeColor = C_CYAN;
-            btnAddM.Click += (s, e) => AddAdvancedStep();
-            _pnlMacroAdv.Controls.AddRange(new Control[] { _cmbAdvKind, _numAdvJitter, btnFast, btnSlow, btnAddM });
-            cMac.Controls.Add(_pnlMacroAdv);
-
-            cMac.Controls.Add(new Label
-            {
-                Text = L("合规提示：软件宏仅限常规办公及允许宏的合法场景，需保持驱动运行（最小化可收进托盘）。部分内核反作弊游戏会拦截或禁止软件宏。",
-                         "Note: Software macros are for office/permitted scenarios only (runs in tray). Kernel anti-cheat games may block or prohibit them."),
-                Location = new Point(16, 396), Size = new Size(CARD_W - 32, 20),
-                ForeColor = Color.FromArgb(148, 162, 178), Font = new Font("Microsoft YaHei UI", 7.8f)
+            }, L("删除宏", "Delete macro"));
+            _deleteMacro.ForeColor = Ui.Error;
+            _lbMacros = List(_macroLibrary, 0, 50, 206, 385);
+            _lbMacros.SelectedIndexChanged += (s,e) => { if (!_suppressMacroUi) BindSelectedMacroToUi(); };
+            _emptyMacros = new Panel { Bounds = new Rectangle(116, 70, 649, 435) };
+            _emptyMacros.Paint += (s,e) => Ui.Icon(e.Graphics, "keyboard", 296, 119, 56, Ui.Muted);
+            Caption(_emptyMacros, L("暂无宏", "No macros"), 100, 186, 450, 30, 16, true).TextAlign = ContentAlignment.MiddleCenter;
+            ActionButton(_emptyMacros, L("新建宏", "Create macro"), "plus", 244, 239, 162, create, null, true).Height = 38;
+            var ed = _macroEditor = new Panel { Bounds = new Rectangle(234, 70, 646, 466) };
+            p.Controls.AddRange(new Control[] { ed, _emptyMacros });
+            Caption(ed, L("名称", "Name"), 0, 0, 143, 24, 13, false, true);
+            Caption(ed, L("触发键", "Trigger"), 195, 0, 132, 24, 13, false, true);
+            Caption(ed, L("模式", "Playback"), 360, 0, 146, 24, 13, false, true);
+            Caption(ed, L("次数", "Count"), 533, 0, 108, 24, 13, false, true);
+            _txtMacroName = Field(ed, 0, 31, 182);
+            _cmbMacroTrig = Combo(ed, 195, 31, 152, L("不绑定", "None"), L("中键", "Middle"), L("侧键后退", "Back"), L("侧键前进", "Forward"));
+            _cmbMacroMode = Combo(ed, 360, 31, 160, L("定次", "Repeat"), L("按住循环", "While held"), L("切换", "Toggle"));
+            _numMacroRepeat = Number(ed, 533, 31, 113, 1, 999, 1);
+            _chkMacroSuppress = Switch(ed, L("屏蔽原键", "Block original"), 0, 84, 167);
+            _chkMacroRealDelay = Switch(ed, L("真实间隔", "Real timing"), 195, 84, 159, true);
+            _txtMacroName.TextChanged += (s,e) => ApplyMacroMetaFromUi();
+            _cmbMacroTrig.SelectedIndexChanged += (s,e) => ApplyMacroMetaFromUi();
+            _cmbMacroMode.SelectedIndexChanged += (s,e) => ApplyMacroMetaFromUi();
+            _numMacroRepeat.ValueChanged += (s,e) => ApplyMacroMetaFromUi();
+            _chkMacroSuppress.CheckedChanged += (s,e) => ApplyMacroMetaFromUi();
+            _btnMacroRec = ActionButton(ed, "", null, 414, 82, 116, ToggleMacroRecording);
+            _btnMacroRec.Quiet = false;
+            RecordingButton(_macroEngine.Recording);
+            ActionButton(ed, L("测试", "Test"), "play", 542, 82, 104, () => {
+                var cur = CurrentMacro(); if (cur != null) _macroEngine.TestPlay(cur);
             });
-            p.Controls.Add(cMac);
-
+            _lbSteps = List(ed, 0, 132, 598, 169);
+            ActionButton(ed, "", "arrow-up", 610, 132, 36, () => MoveStep(-1), L("上移", "Move up"));
+            ActionButton(ed, "", "arrow-down", 610, 172, 36, () => MoveStep(1), L("下移", "Move down"));
+            ActionButton(ed, "", "trash-2", 610, 212, 36, DeleteStep, L("删除步骤", "Delete step"));
+            ActionButton(ed, "", "list-x", 610, 252, 36, () => {
+                var cur = CurrentMacro(); if (cur != null) { cur.Steps.Clear(); RefreshStepsList(-1); }
+            }, L("清空步骤", "Clear all steps")).ForeColor = Ui.Error;
+            _cmbAddKey = Combo(ed, 0, 319, 103);
+            PopulateVkCombo(_cmbAddKey);
+            ActionButton(ed, L("按键", "Key"), "plus", 110, 319, 92, AddKeyStep);
+            _numAddDelay = Number(ed, 224, 319, 108, 1, 30000, 50);
+            ActionButton(ed, L("延迟 (ms)", "Delay (ms)"), "plus", 339, 319, 134, AddDelayStep);
+            _chkMacroAdv = Switch(ed, L("高级", "Advanced"), 508, 321, 138);
+            var adv = _pnlMacroAdv = new Panel { Bounds = new Rectangle(0, 371, 646, 88), Visible = false };
+            ed.Controls.Add(adv);
+            _chkMacroAdv.CheckedChanged += (s,e) => adv.Visible = _chkMacroAdv.Checked;
+            _cmbAdvKind = Combo(adv, 0, 5, 146, L("单击", "Key tap"), L("按下", "Key down"), L("松开", "Key up"),
+                L("鼠标左键", "Mouse left"), L("鼠标右键", "Mouse right"));
+            Caption(adv, L("抖动 ±ms", "Jitter ±ms"), 162, 5, 88, 32, 13, false, true);
+            _numAdvJitter = Number(adv, 246, 5, 98, 0, 500, 0);
+            ActionButton(adv, "×0.8", null, 360, 5, 62, () => ScaleAllDelays(0.8), L("缩短全部延迟", "Shorten all delays"));
+            ActionButton(adv, "×1.2", null, 428, 5, 62, () => ScaleAllDelays(1.2), L("延长全部延迟", "Extend all delays"));
+            ActionButton(adv, L("添加事件", "Add event"), "plus", 508, 5, 138, AddAdvancedStep);
             SyncMacroMasterUi();
             RefreshMacroList(_macroEngine.Macros.Count > 0 ? 0 : -1);
-            BindButtonsToUi();
+        }
+
+        void RecordingButton(bool active)
+        {
+            _btnMacroRec.Glyph = active ? "square" : "circle";
+            _btnMacroRec.ForeColor = active ? Ui.Error : Ui.Ink;
+            _btnMacroRec.Text = active ? L("停止", "Stop") : L("录制", "Record");
         }
 
         // === 6 键读写与 UI 绑定 ===
@@ -468,6 +503,7 @@ namespace ViperConfig4
                 }
             }
             finally { _suppressBtnUi = false; }
+            SelectBinding(_selectedKey);
         }
 
         void ResetSixButtonsToDefaultUi()
@@ -484,7 +520,8 @@ namespace ViperConfig4
                 }
             }
             finally { _suppressBtnUi = false; }
-            SetStatus(L("已恢复 6 键默认草稿，点击「写入板载 Flash」生效。", "Defaults loaded. Click Save to Flash to apply."), C_CYAN);
+            SelectBinding(_selectedKey);
+            SetStatus(L("默认映射 · 尚未写入", "Defaults loaded · Not saved"), C_CYAN);
         }
 
         void SaveSixButtonsToMouse()
@@ -511,8 +548,7 @@ namespace ViperConfig4
             if (_transport.SetSixButtons(recs, _zh, out err))
             {
                 SetStatus(L("✓ 6 键映射已写入 Profile 1 板载 Flash（断电/换电脑生效）！", "✓ 6 buttons saved to onboard Flash!"), C_ACCENT);
-                if (_previewMode) LoadPreviewData(); else ConnectSelectedDevice();
-                BindButtonsToUi();
+                ConnectSelectedDevice();
             }
             else
             {
@@ -556,7 +592,7 @@ namespace ViperConfig4
                 _tglMacroMaster.Checked = _macroEngine.Enabled;
             if (_lblMacroMaster != null)
             {
-                _lblMacroMaster.Text = _macroEngine.Enabled ? L("● 宏引擎已开启", "● Macros ON") : L("○ 宏引擎已关闭", "○ Macros OFF");
+                _lblMacroMaster.Text = _macroEngine.Enabled ? L("宏引擎 · Pause 紧急停止", "Macros on · Pause to stop") : L("宏引擎", "Macro engine");
                 _lblMacroMaster.ForeColor = _macroEngine.Enabled ? C_ACCENT : C_MUTED;
             }
         }
@@ -587,6 +623,9 @@ namespace ViperConfig4
             try
             {
                 bool has = (m != null);
+                _macroEditor.Visible = _duplicateMacro.Enabled = _deleteMacro.Enabled = has;
+                _macroLibrary.Visible = _lbMacros.Items.Count > 0;
+                _emptyMacros.Visible = !has;
                 _txtMacroName.Enabled = _cmbMacroTrig.Enabled = _cmbMacroMode.Enabled = _numMacroRepeat.Enabled = _chkMacroSuppress.Enabled = has;
                 if (has)
                 {
@@ -717,14 +756,14 @@ namespace ViperConfig4
             else
             {
                 EnsureMacroSelected();
-                _btnMacroRec.Text = L("■ 停止录制", "■ Stop");
+                RecordingButton(true);
                 _macroEngine.StartRecording(_chkMacroRealDelay.Checked, (int)_numAddDelay.Value);
             }
         }
 
         void OnMacroRecordingDone(List<MacroStep> steps)
         {
-            _btnMacroRec.Text = L("● 开始录制", "● Record");
+            RecordingButton(false);
             var m = CurrentMacro();
             if (m != null && steps != null && steps.Count > 0)
             {
@@ -764,54 +803,13 @@ namespace ViperConfig4
         }
 
         // ====================================================================
-        // 鼠标灵敏度配对入口卡片（点击打开雷云风格独立可视化向导弹窗）
-        // ====================================================================
-        void BuildSensitivityMatcherCard(Panel p, int topY)
-        {
-            var c = new CardPanel
-            {
-                Location = new Point(0, topY), Size = new Size(CARD_W, 128),
-                CardTitle = L("🎯 鼠标灵敏度配对（Sensitivity Matcher）", "🎯 Sensitivity Matcher"),
-                CardSubtitle = L("把毒蝰 V4 Pro 的实际移动手感，一键调成和你的旧鼠标一模一样",
-                                 "Match your Viper V4 Pro's real-world feel to your old mouse in seconds")
-            };
-            var lblHint = new Label
-            {
-                Text = L("两只鼠标并排一起滑一下（也支持单手先后滑），自动对比快慢并算出最接近的 DPI。\n全程可视化双轨引导，无需懂任何参数，算完一键应用！",
-                         "Slide both mice together (or one by one) to compare speed visually and auto-calculate your matched DPI.\nNo technical jargon — just slide and click Apply!"),
-                Location = new Point(16, 54), Size = new Size(CARD_W - 240, 50),
-                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.8f)
-            };
-            var btnOpen = MakeMiniBtn(L("▶ 启动灵敏度配对", "▶ Launch Matcher"), new Point(CARD_W - 204, 56), 186);
-            btnOpen.Height = 46;
-            btnOpen.BackColor = C_ACCENTD;
-            btnOpen.ForeColor = C_ACCENT;
-            btnOpen.FlatAppearance.BorderColor = C_ACCENT;
-            btnOpen.FlatAppearance.BorderSize = 2;
-            btnOpen.Font = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold);
-            btnOpen.Click += (s, e) => OpenSensitivityMatcherWizard();
-            c.Controls.AddRange(new Control[] { lblHint, btnOpen });
-            p.Controls.Add(c);
-        }
-
         void OpenSensitivityMatcherWizard()
         {
-            bool wasRaw = (_chkRawMeasure != null && _chkRawMeasure.Checked);
-            if (wasRaw) ToggleRawInput(false);
-            try
+            int curDpi = GetCurrentV4Dpi();
+            using (var dlg = new SensitivityMatcherDialog(curDpi, _zh, Icon))
             {
-                int curDpi = GetCurrentV4Dpi();
-                using (var dlg = new SensitivityMatcherDialog(curDpi, _zh, Icon))
-                {
-                    if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ShouldApply)
-                    {
-                        ApplyTargetDpiValue(dlg.AppliedDpi);
-                    }
-                }
-            }
-            finally
-            {
-                if (wasRaw) ToggleRawInput(true);
+                if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ShouldApply)
+                    ApplyTargetDpiValue(dlg.AppliedDpi);
             }
         }
 
@@ -836,10 +834,6 @@ namespace ViperConfig4
                 SetStatus(L("✗ 写入 DPI 失败，请检查鼠标连接。", "✗ Failed writing DPI."), C_ERR);
             }
         }
-
-        void ProcessSensMatcherPacket(IntPtr lParam, uint hdrSize) { }
-
-        void UpdateMatcherUi() { }
 
         int GetCurrentV4Dpi()
         {

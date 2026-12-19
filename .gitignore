@@ -15,6 +15,7 @@ release/
 *.log
 *.tmp
 *.v4p
+/ViperConfig4/macros.v4m
 bin/
 obj/
 .vs/

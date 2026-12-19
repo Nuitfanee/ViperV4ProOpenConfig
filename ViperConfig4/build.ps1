@@ -17,6 +17,10 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
 
 & $csc /nologo /optimize+ /platform:x64 /target:winexe `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    "/resource:$dir\lucide.png,ViperConfig4.lucide.png" `
+    "/resource:$dir\lucide-LICENSE.txt,ViperConfig4.lucide-LICENSE.txt" `
+    "/resource:$dir\viper.png,ViperConfig4.viper.png" `
+    "/resource:$dir\receiver.png,ViperConfig4.receiver.png" `
     @extraArgs `
     /out:$outExe `
     (Join-Path $dir 'Program.cs') `
@@ -24,6 +28,10 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     (Join-Path $dir 'FirmwareManager.cs') `
     (Join-Path $dir 'ErrorReporter.cs') `
     (Join-Path $dir 'MacroEngine.cs') `
+    (Join-Path $dir 'Ui.cs') `
+    (Join-Path $dir 'MainForm.Layout.cs') `
+    (Join-Path $dir 'MainForm.Performance.cs') `
+    (Join-Path $dir 'MainForm.Analytics.cs') `
     (Join-Path $dir 'SensitivityMatcherDialog.cs') `
     (Join-Path $dir 'MainForm.cs') `
     (Join-Path $dir 'MainForm.KeysAndTools.cs')
