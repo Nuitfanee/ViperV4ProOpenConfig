@@ -23,6 +23,7 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     "/resource:$dir\receiver.png,ViperConfig4.receiver.png" `
     @extraArgs `
     /out:$outExe `
+    (Join-Path $dir '..\BuildInfo.cs') `
     (Join-Path $dir 'Program.cs') `
     (Join-Path $dir 'ViperProtocol.cs') `
     (Join-Path $dir 'FirmwareManager.cs') `

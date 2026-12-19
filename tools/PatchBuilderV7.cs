@@ -25,6 +25,9 @@ using System.Resources;
 using System.Security.Cryptography;
 using System.Text;
 
+[assembly: System.Reflection.AssemblyProduct("PatchBuilderV7")]
+[assembly: System.Reflection.AssemblyTitle("PatchBuilderV7")]
+
 class PatchBuilderV7
 {
     const uint FLASH_BASE = 0x0801C000;
@@ -85,9 +88,9 @@ class PatchBuilderV7
                 if (found.Length > 0) stockExe = found[0];
             }
 
+            Console.WriteLine("PatchBuilderV7 v{0} | Razer Viper V4 Pro | Livehook firmware v1.09.00", ViperConfig4.BuildInfo.Version);
             if (string.IsNullOrEmpty(stockExe) || !File.Exists(stockExe))
             {
-                Console.WriteLine("Razer Viper V4 Pro v1.09.00 Persistent Livehook Offline Patch Builder");
                 Console.WriteLine("=====================================================================");
                 Console.WriteLine("Usage:");
                 Console.WriteLine("  1) Drag & drop official 'ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01_r1.exe' onto PatchBuilderV7.exe");
