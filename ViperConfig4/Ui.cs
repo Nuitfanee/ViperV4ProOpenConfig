@@ -187,7 +187,7 @@ namespace ViperConfig4
     sealed class PageViewport : Panel
     {
         public const int Gutter = 18;
-        readonly Panel _clip = new Panel();
+        readonly Panel _clip = new BufferedPanel();
         Panel _active;
         int _grab;
 
@@ -197,14 +197,17 @@ namespace ViperConfig4
             Controls.Add(_clip);
             Resize += (s,e) => {
                 _clip.Size = new Size(Math.Max(0, Width - Gutter), Height);
-                foreach (Control page in _clip.Controls)
-                    page.Size = new Size(_clip.Width + SystemInformation.VerticalScrollBarWidth, Height);
+                foreach (Control page in _clip.Controls) page.Height = Height;
                 Invalidate();
             };
         }
-        public Panel AddPage()
+        public Panel AddPage(int contentWidth)
         {
-            var page = new Panel { AutoScroll = true, Visible = false, BackColor = Ui.Canvas };
+            // A hidden wide page must never inherit the narrow page's width and create a native horizontal bar.
+            var page = new BufferedPanel {
+                Visible = false, BackColor = Ui.Canvas, AutoScroll = true,
+                Size = new Size(contentWidth + SystemInformation.VerticalScrollBarWidth, Height)
+            };
             page.VisibleChanged += (s,e) => { if (page.Visible) { _active = page; Invalidate(); } };
             page.Layout += (s,e) => Invalidate();
             page.Scroll += (s,e) => Invalidate();

@@ -26,6 +26,8 @@ namespace ViperConfig4
         Panel _noRelease;
         int _view;
 
+        static int PageWidth(int view) { return view == 0 || view == Calibration ? SettingsWidth : CARD_W; }
+
         void Tip(Control c, string text)
         {
             _tips.SetToolTip(c, text);
@@ -144,7 +146,7 @@ namespace ViperConfig4
                 b.ForeColor = Ui.Gray(176);
                 b.Height = 44;
                 _navBtns[id] = b;
-                _pages[id] = _workspace.AddPage();
+                _pages[id] = _workspace.AddPage(PageWidth(id));
             }
             _btnSponsor = ActionButton(_rail, "", "heart", 7, 0, 42, ShowSponsorDialog);
             _btnBugReport = ActionButton(_rail, "", "bug", 7, 0, 42, () => ErrorReporter.ShowReportDialog(this, _zh, null, null));
@@ -198,7 +200,7 @@ namespace ViperConfig4
             int pane = narrow ? 288 : Math.Min(width - 56 - CARD_W - 40, Math.Min(376, (int)(width * .222)));
             bool compact = narrow ? !_drawer : _collapsed;
             int side = 56 + (compact || narrow ? 0 : pane);
-            int w = _view == 0 || _view == Calibration ? SettingsWidth : CARD_W;
+            int w = PageWidth(_view);
             int left = side + (width - side - w) / 2;
             bool compactHeight = h < 695;
             int top = compactHeight ? Math.Max(12, (h - 575) / 2) : Math.Min((h - 609) / 2, 100);
@@ -359,19 +361,17 @@ namespace ViperConfig4
         void SwitchTab(int idx)
         {
             if (idx != 3) SetSampling(false);
+            if (_view != idx) _pages[_view].Visible = false;
             _view = idx;
             _drawer = false;
             // These views share the original Performance apply transaction.
             _currentTab = (idx == Sensor || idx == Power || idx == Calibration) ? 0 : idx;
-            for (int i = 0; i < PageCount; i++)
-            {
-                _navBtns[i].Selected = i == idx;
-                _pages[i].Visible = i == idx;
-            }
+            for (int i = 0; i < PageCount; i++) _navBtns[i].Selected = i == idx;
             _btnApply.Visible = _currentTab <= 1;
             _actionBar.Width = _currentTab <= 1 ? 232 : 76;
             UpdateEditIndicators();
             LayoutShell();
+            _pages[idx].Visible = true;
             Tip(_btnApply, _currentTab == 0 ? L("应用性能、传感器与电源设置", "Apply performance, sensor and power settings")
                 : L("应用角度与动态灵敏度", "Apply angle and sensitivity"));
             if (idx == 4 && _manifest == null) CheckFirmwareUpdates(true);
