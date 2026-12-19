@@ -38,9 +38,10 @@ class PatchBuilderV7
     const uint CMD8E_RT_ADDR = FLASH_BASE + CMD8E_OFF;
     const int DEVVER_OFF = 0xC2125;
 
-    // 5 处 Mode A..E 结尾的 bl sensor_sleep (0x08079C3C) 调用点
+    // 4 处活动模式 Mode A..D 结尾的 bl sensor_sleep (0x08079C3C) 调用点
+    // （刻意不挂钩 Mode E 低功耗/充电切换态 0x0807AB0C，避免插线充电再拔线切回无线时干扰原厂状态机导致断触）
     static readonly uint[] MODE_SLEEP_CALLS = new uint[] {
-        0x0807A080, 0x0807A31E, 0x0807A5C4, 0x0807A868, 0x0807AB0C
+        0x0807A080, 0x0807A31E, 0x0807A5C4, 0x0807A868
     };
 
     // 5 个纯无参传感器模式函数入口（仅控制传感器内部 FPS，与 USB 轮询率解耦）
@@ -52,22 +53,21 @@ class PatchBuilderV7
     static readonly uint[] MODE_ENTRIES = new uint[] {
         ADDR_MODE_A_8K, ADDR_MODE_B_4K, ADDR_MODE_C_2K, ADDR_MODE_D_1K, ADDR_MODE_E_LP
     };
-    // (调用点运行时地址, 原目标模式索引 0..4)
+    // 6 处活动模式 Mode A..D 调用点（不劫持 Mode E 0x08052B68 / 0x08052B96，保障低功耗/充电切换稳定）
     static readonly uint[,] MODE_CALL_SITES = new uint[,] {
         { 0x08052AA0, 0 }, { 0x08052B00, 0 },
         { 0x08052B38, 1 },
         { 0x08052B4E, 2 },
         { 0x08052B7C, 3 }, { 0x08052BA8, 3 },
-        { 0x08052B68, 4 }, { 0x08052B96, 4 },
     };
 
-    const uint ADDR_SENSOR_WRITE = 0x08079AE0;
-    const uint ADDR_SENSOR_WAKE  = 0x08079B5C;
-    const uint ADDR_SENSOR_SLEEP = 0x08079C3C;
-    const uint ADDR_SENSOR_READ  = 0x08079D0C;
-    const uint ADDR_FLASH_SAVE   = 0x08055F24;
-    const uint ADDR_HANDLE_PTR   = 0x0400AA9C;
-    const uint ADDR_PERSIST_SLOT = 0x04008BE4; // Block_A102 + 0x34 (零引用，CRC16 保护)
+    const uint ADDR_SENSOR_WRITE  = 0x08079AE0;
+    const uint ADDR_SENSOR_WAKE   = 0x08079B5C;
+    const uint ADDR_SENSOR_SLEEP  = 0x08079C3C;
+    const uint ADDR_SENSOR_READ   = 0x08079D0C;
+    const uint ADDR_FLASH_SAVE    = 0x08055F24;
+    const uint ADDR_HANDLE_PTR    = 0x0400AA9C;
+    const uint ADDR_PERSIST_SLOT  = 0x04008BE4; // Block_A102 + 0x34 (零引用，CRC16 保护)
 
     static int Main(string[] args)
     {
@@ -87,7 +87,7 @@ class PatchBuilderV7
 
             if (string.IsNullOrEmpty(stockExe) || !File.Exists(stockExe))
             {
-                Console.WriteLine("Razer Viper V4 Pro v1.07.00 Persistent Livehook Offline Patch Builder");
+                Console.WriteLine("Razer Viper V4 Pro v1.07.06 Persistent Livehook Offline Patch Builder");
                 Console.WriteLine("=====================================================================");
                 Console.WriteLine("Usage:");
                 Console.WriteLine("  1) Drag & drop official 'ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01_r1.exe' onto PatchBuilderV7.exe");
@@ -105,12 +105,12 @@ class PatchBuilderV7
             {
                 string stockRes = Path.Combine(tmpDir, "DeviceUpdater.resources");
                 string stockSuit2 = Path.Combine(tmpDir, "Suit2.bin");
-                string patchedSuit2 = Path.Combine(tmpDir, "Suit2_v1.07.00_persist.bin");
-                string patchedRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.00.resources");
-                string rollbackRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.01_Rollback.resources");
+                string patchedSuit2 = Path.Combine(tmpDir, "Suit2_v1.07.06_persist.bin");
+                string patchedRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.06.resources");
+                string rollbackRes = Path.Combine(tmpDir, "DeviceUpdater_v1.07.07_Rollback.resources");
 
-                string livehookExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.00_livehook_persist.exe");
-                string rollbackExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.01_StockRollback.exe");
+                string livehookExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.06_livehook_persist.exe");
+                string rollbackExe = Path.Combine(outDir, "ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.07_StockRollback.exe");
 
                 Console.WriteLine("Input stock updater: " + stockExe);
                 ExtractFromStockUpdater(stockExe, stockRes, stockSuit2);
@@ -121,7 +121,7 @@ class PatchBuilderV7
                 uint applyAndSleepRt;
                 uint[] modeDispatchRts;
                 byte[] payload = AssemblePayload(PAYLOAD_RT_ADDR, out applyAndSleepRt, out modeDispatchRts);
-                Console.WriteLine("Assembled v1.07.00 payload: {0} bytes (0x{0:X}), mode_hook_and_sleep @ 0x{1:X8}", payload.Length, applyAndSleepRt);
+                Console.WriteLine("Assembled v1.07.06 payload: {0} bytes (0x{0:X}), mode_hook_and_sleep @ 0x{1:X8}", payload.Length, applyAndSleepRt);
                 if ((payload.Length & 3) != 0) throw new Exception("Payload must be 4-byte aligned");
 
                 // 1. cmd 0x86 TBH -> 0x0094 (cmd 0x8e slot)
@@ -161,10 +161,10 @@ class PatchBuilderV7
                     Array.Copy(newBl, 0, suit2, off, 4);
                 }
 
-                // 4. 固件版本 -> 1.07.00
+                // 4. 固件版本 -> 1.07.06
                 suit2[DEVVER_OFF + 0] = 0x01;
                 suit2[DEVVER_OFF + 1] = 0x07;
-                suit2[DEVVER_OFF + 2] = 0x00;
+                suit2[DEVVER_OFF + 2] = 0x06;
                 suit2[DEVVER_OFF + 3] = 0x00;
 
                 // 5. 写入 payload 到 0xC97D8，并更新 MCUboot img_size 与 SHA-256 TLV
@@ -187,18 +187,18 @@ class PatchBuilderV7
                 // 6. 静态反汇编全面验证
                 VerifyPatchedSuit2(suit2, payload.Length, applyAndSleepRt, modeDispatchRts);
 
-                // 7. 打包 1.07.00 更新器与 1.07.01 回滚包
-                BuildResources(stockRes, patchedSuit2, patchedRes, "1.07.00");
-                BuildResources(stockRes, stockSuit2, rollbackRes, "1.07.01");
+                // 7. 打包 1.07.06 更新器与 1.07.07 回滚包
+                BuildResources(stockRes, patchedSuit2, patchedRes, "1.07.06");
+                BuildResources(stockRes, stockSuit2, rollbackRes, "1.07.07");
                 RepackUpdater(stockExe, patchedRes, livehookExe);
                 RepackUpdater(stockExe, rollbackRes, rollbackExe);
-                VerifyUpdater(stockExe, livehookExe, patchedSuit2, "1.07.00");
-                VerifyUpdater(stockExe, rollbackExe, stockSuit2, "1.07.01");
+                VerifyUpdater(stockExe, livehookExe, patchedSuit2, "1.07.06");
+                VerifyUpdater(stockExe, rollbackExe, stockSuit2, "1.07.07");
 
                 // 8. 自动生成 ViperConfig4 所需的 firmware_manifest.json
                 WriteManifest(outDir, livehookExe, rollbackExe);
 
-                Console.WriteLine("=== v1.07.00 PERSISTENT LIVEHOOK BUILD & VERIFY PASSED ===");
+                Console.WriteLine("=== v1.07.06 PERSISTENT LIVEHOOK BUILD & VERIFY PASSED ===");
                 Console.WriteLine("Output directory: " + outDir);
                 return 0;
             }
@@ -268,31 +268,28 @@ class PatchBuilderV7
             "  \"officialStockVersion\": \"1.04.01\",\n" +
             "  \"releases\": [\n" +
             "    {\n" +
-            "      \"version\": \"1.07.00\",\n" +
-            "      \"title\": \"v1.07.00 Livehook 掉电持久化版（推荐）\",\n" +
-            "      \"date\": \"2026-12-18\",\n" +
+            "      \"version\": \"1.07.06\",\n" +
+            "      \"title\": \"v1.07.06 Livehook 稳定安全版（防呆 + 8K→2K修复 + 充电不乱跳）\",\n" +
+            "      \"date\": \"2026-12-19\",\n" +
             "      \"type\": \"custom\",\n" +
-            "      \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.00_livehook_persist.exe\",\n" +
+            "      \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.06_livehook_persist.exe\",\n" +
             "      \"sha256\": \"" + lhSha + "\",\n" +
             "      \"notes\": [\n" +
-            "        \"【核心新增】高级传感器配置（禁止休眠、直线修正、CPI降档、静止死区、落地平滑）自动存入鼠标原厂板载 Flash（Block_A102 CRC16 保护区）。\",\n" +
-            "        \"【掉电锁死】挂钩全部 5 套模式（Mode A–E）退出点，拔线重启、切换无线 00E6、带去任何新电脑均可免软件即插即用。\",\n" +
-            "        \"【v1.07.00 新增】帧同步开关（bit4）与 16K 高频锁相开关（bit3）同步写入板载 Flash，断电重启依然保持！\",\n" +
-            "        \"【FPS 独立调节】支持将传感器内部帧率（自动/2K/4K/8K/16K FPS）与 USB 轮询率解耦分开调节，断电重启保持！\",\n" +
-            "        \"【安全互斥】16K 仅在 8K 锁相下生效，绝不干扰 1K/2K/4K；重新开启帧同步时由驱动先清盘再触发 4K->8K 软重训。\",\n" +
-            "        \"【四档切换】全部 4 档手感均支持板载掉电持久化，并支持自定义死区、落地平滑与 LOD 滑轨精调。\"\n" +
+            "        \"【紧急修复】移除 v1.07.02/04 中 HID 回调误调 0x08090AB8 导致的鼠标协议线程死锁问题，严格对齐原厂单寄存器 SPI 读写路径。\",\n" +
+            "        \"【核心修复】硬件级防呆：dispatch_sensor_mode 严禁传感器内部 FPS 低于当前 USB 轮询率，彻底杜绝 8KHz 下误切 2K FPS 导致乱跳。\",\n" +
+            "        \"【核心修复】frameSyncOff 自由异步分支新增 b24:41==0x11 精确校验，从 8K 切换至 2K/4K/1K 绝不覆写低速分频；并解除 Mode E 充电态挂钩。\"\n" +
             "      ]\n" +
             "    }\n" +
             "  ],\n" +
             "  \"rollback\": {\n" +
             "    \"targetStockVersion\": \"1.04.01\",\n" +
-            "    \"updaterCompareVersion\": \"1.07.01\",\n" +
+            "    \"updaterCompareVersion\": \"1.07.07\",\n" +
             "    \"title\": \"撤销更新 · 无损回滚至原厂固件 v1.04.01\",\n" +
-            "    \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.01_StockRollback.exe\",\n" +
+            "    \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v1.07.07_StockRollback.exe\",\n" +
             "    \"sha256\": \"" + rbSha + "\",\n" +
             "    \"notes\": [\n" +
             "      \"内嵌与雷蛇官方 v1.04.01_r1 逐字节完全一致的原厂 Suit2.bin 鼠标固件镜像。\",\n" +
-            "      \"可将任意 <= 1.07.00 的自定义 Livehook 固件一键还原为纯原厂 1.04.01 状态。\",\n" +
+            "      \"可将任意 <= 1.07.06 的自定义 Livehook 固件一键还原为纯原厂 1.04.01 状态。\",\n" +
             "      \"刷写前请务必切换为 USB 有线直连（PID 0x00E5），过程中切勿拔线。\"\n" +
             "    ]\n" +
             "  }\n" +
@@ -552,6 +549,11 @@ class PatchBuilderV7
         emit16(0xB2C0); // uxtb r0, r0
         emit16(0x2841); // cmp r0, #0x41 (仅在锁相运行态下切换为异步)
         br16("bne", "apc_b0_restore");
+        emit16(0x4620); emit16(0x2141); emit16(0x466A); emitBL(ADDR_SENSOR_READ); // read b24:0x41
+        emit16(0x9800); // ldr r0, [sp, #0]
+        emit16(0xB2C0); // uxtb r0, r0
+        emit16(0x2811); // cmp r0, #0x11 (仅在 8K Mode A 下执行自由异步，绝不破坏 4K=0x12 / 2K=0x13 / 1K=0x14!)
+        br16("bne", "apc_b0_restore");
         emit16(0x4620); emit16(0x2140); emit16(0x2200); emitBL(ADDR_SENSOR_WRITE); // b24:0x40 = 0x00
         emit16(0x4620); emit16(0x2141); emit16(0x2211); emitBL(ADDR_SENSOR_WRITE); // b24:0x41 = 0x11
         emit16(0x4620); emit16(0x2146); emit16(0x2200); emitBL(ADDR_SENSOR_WRITE); // b24:0x46 = 0x00
@@ -588,13 +590,14 @@ class PatchBuilderV7
         emit16(0xBDF0); // pop {r4, r5, r6, r7, pc}
 
         // ============================================================
-        // 函数 4: 传感器内部 FPS 解耦分发（hook_mode_0..4，纯无参尾调用）
-        // Block_A102 +0x39 ([r5, #5]): 0=自动, 1=2K(ModeD), 2=4K(ModeB), 3=8K(ModeA), 4=16K(ModeA+bit3)
+        // 函数 4: 传感器内部 FPS 解耦分发（hook_mode_0..4，纯无参尾调用 + 硬件级防呆）
+        // 规则：传感器内部 FPS 必须 >= 当前 USB 轮询率（只允许超频升档，绝不允许把 8K/4K 降频到 2K 导致乱跳！）
+        // Block_A102 +0x39 ([r5, #5]): 0=自动, 1=2K(保留原 Mode 不降频), 2=4K(仅原 Mode!=8K 时升至 ModeB), 3=8K(ModeA), 4=16K(ModeA+bit3)
         // ============================================================
         for (int mi = 0; mi < 5; mi++)
         {
             label("hook_mode_" + mi);
-            emit16((ushort)(0x2000 | mi)); // movs r0, #mi (原目标模式索引 0..4)
+            emit16((ushort)(0x2000 | mi)); // movs r0, #mi (原目标模式索引: 0=8K, 1=4K, 2=2K, 3=1K)
             br16("b", "dispatch_sensor_mode");
         }
         label("dispatch_sensor_mode");
@@ -603,14 +606,12 @@ class PatchBuilderV7
         emit16(0x2AA5); // cmp r2, #0xA5
         br16("bne", "dsp_go");
         emit16(0x795A); // ldrb r2, [r3, #5] (fpsOverride)
-        emit16(0x2A01); // cmp r2, #1 -> 2K (ModeD = 3)
-        br16("bne", "dsp_c2");
-        emit16(0x2003); // movs r0, #3
-        br16("b", "dsp_go");
-        label("dsp_c2");
+        // fpsOverride == 1 (2000 FPS)：1K/2K 本来就是 2000 FPS，4K/8K 严禁降频到 2K -> 保持原 r0 不变！
         emit16(0x2A02); // cmp r2, #2 -> 4K (ModeB = 1)
         br16("bne", "dsp_c3");
-        emit16(0x2001); // movs r0, #1
+        emit16(0x2800); // cmp r0, #0 (如果当前 USB 是 8K ModeA，严禁降频到 4K FPS!)
+        br16("beq", "dsp_go");
+        emit16(0x2001); // movs r0, #1 (4K/2K/1K -> ModeB 4000 FPS)
         br16("b", "dsp_go");
         label("dsp_c3");
         emit16(0x2A03); // cmp r2, #3 -> 8K (ModeA = 0)
@@ -618,7 +619,7 @@ class PatchBuilderV7
         emit16(0x2A04); // cmp r2, #4 -> 16K (ModeA = 0)
         br16("bne", "dsp_go");
         label("dsp_8k");
-        emit16(0x2000); // movs r0, #0
+        emit16(0x2000); // movs r0, #0 (全轮询率均可安全超采至 8K/16K FPS)
 
         label("dsp_go");
         emit16(0x2800); br16("bne", "dsp_t1"); emitBW(ADDR_MODE_A_8K);
@@ -714,7 +715,7 @@ class PatchBuilderV7
 
     static void VerifyPatchedSuit2(byte[] s2, int payloadLen, uint modeHookRt, uint[] modeDispatchRts)
     {
-        Console.WriteLine("=== Static Verification of Suit2_v1.07.00_persist.bin ===");
+        Console.WriteLine("=== Static Verification of Suit2_v1.07.06_persist.bin ===");
         foreach (uint callRt in MODE_SLEEP_CALLS)
         {
             int off = (int)(callRt - FLASH_BASE);
@@ -722,7 +723,7 @@ class PatchBuilderV7
             uint tgt = DecodeBranch32(callRt, BitConverter.ToUInt16(s2, off), BitConverter.ToUInt16(s2, off + 2), out isBl);
             if (!isBl || tgt != modeHookRt) throw new Exception("Mode hook verify fail at 0x" + callRt.ToString("X8"));
         }
-        Console.WriteLine("  All 5 Mode A..E exit hooks verified -> BL 0x{0:X8}", modeHookRt);
+        Console.WriteLine("  All {0} Mode A..D exit hooks verified -> BL 0x{1:X8} (Mode E untouched)", MODE_SLEEP_CALLS.Length, modeHookRt);
 
         // 校验 payload 内的所有 32-bit BL/B.W 指向已知合法函数或内部标签
         int i = 0, codeEnd = payloadLen - 8;

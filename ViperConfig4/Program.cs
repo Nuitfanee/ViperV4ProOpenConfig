@@ -94,9 +94,10 @@ namespace ViperConfig4
                     if (c == 0 || ViperTransport.CodeToHz(c) != hz) throw new Exception("Rate codec fail: " + hz);
                 }
 
-                // 2. 测试 50-step DPI 规范化与 50K 上限
-                if (ViperTransport.NormalizeDpi(1624) != 1600) throw new Exception("DPI step rounding fail");
-                if (ViperTransport.NormalizeDpi(1626) != 1650) throw new Exception("DPI step rounding up fail");
+                // 2. 测试 1-DPI 步进精准保留、50-step 可选取整与 50K 上下限
+                if (ViperTransport.NormalizeDpi(1624) != 1624) throw new Exception("1-DPI step precision fail");
+                if (ViperTransport.NormalizeDpi(1624, 50) != 1600) throw new Exception("50-DPI step rounding fail");
+                if (ViperTransport.NormalizeDpi(1626, 50) != 1650) throw new Exception("50-DPI step rounding up fail");
                 if (ViperTransport.NormalizeDpi(60000) != 50000) throw new Exception("DPI max clamp fail");
                 if (ViperTransport.NormalizeDpi(50) != 100) throw new Exception("DPI min clamp fail");
 

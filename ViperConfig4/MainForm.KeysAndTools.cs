@@ -283,8 +283,8 @@ namespace ViperConfig4
             {
                 Location = new Point(0, 264), Size = new Size(CARD_W, 430),
                 CardTitle = L("基础 + 高级软件宏（驱动端 · 支持托盘运行）", "Basic & Advanced Macros (Software · Tray Mode)"),
-                CardSubtitle = L("支持录制、手动编辑、随机抖动、单次/按住循环/切换 · 按 Pause 键紧急停止全部宏",
-                                 "Record, edit, jitter ±ms, once/hold/toggle · Press Pause to emergency stop")
+                CardSubtitle = L("支持录制/编辑/随机抖动 · 按 Pause 急停 · 8K FPS 竞技建议关闭总开关以保零钩子延迟",
+                                 "Record/edit/jitter · Pause to stop · Keep OFF during 8K FPS play for zero hook overhead")
             };
             _tglMacroMaster = new ToggleSwitch { Location = new Point(16, 48), Size = new Size(46, 24), Checked = _macroEngine.Enabled };
             _tglMacroMaster.CheckedChanged += (s, e) => { _macroEngine.SetEnabled(_tglMacroMaster.Checked); SyncMacroMasterUi(); };
@@ -299,7 +299,7 @@ namespace ViperConfig4
             _btnMacroRec.Click += (s, e) => ToggleMacroRecording();
 
             var btnImp = MakeMiniBtn(L("导入", "Import"), new Point(CARD_W - 306, 44), 68);
-            btnImp.Click += (s, e) => ImportMacros();
+            btnImp.Click += (s, e) => ImportMacros(false);
             var btnExp = MakeMiniBtn(L("导出", "Export"), new Point(CARD_W - 230, 44), 68);
             btnExp.Click += (s, e) => ExportMacros();
             var btnSaveM = MakeMiniBtn(L("保存宏配置", "Save Macros"), new Point(CARD_W - 154, 44), 138);
@@ -310,30 +310,35 @@ namespace ViperConfig4
             // 左侧：宏列表
             _lbMacros = new ListBox
             {
-                Location = new Point(16, 86), Size = new Size(192, 268),
+                Location = new Point(16, 86), Size = new Size(192, 260),
                 BackColor = Color.FromArgb(18, 22, 28), ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9.0f), IntegralHeight = false
             };
             _lbMacros.SelectedIndexChanged += (s, e) => { if (!_suppressMacroUi) BindSelectedMacroToUi(); };
-            var btnNewM = MakeMiniBtn(L("+ 新建", "+ New"), new Point(16, 360), 62);
+            var btnNewM = MakeMiniBtn(L("+ 新建", "+ New"), new Point(16, 352), 62);
             btnNewM.Click += (s, e) => {
                 _macroEngine.Macros.Add(new MacroDef { Name = L("宏 ", "Macro ") + (_macroEngine.Macros.Count + 1) });
                 RefreshMacroList(_macroEngine.Macros.Count - 1);
             };
-            var btnDupM = MakeMiniBtn(L("复制", "Dup"), new Point(82, 360), 60);
+            var btnDupM = MakeMiniBtn(L("复制", "Dup"), new Point(82, 352), 60);
             btnDupM.Click += (s, e) => {
                 var cur = CurrentMacro(); if (cur == null) return;
                 var cp = cur.Clone(); cp.Name += " (2)"; cp.TriggerButton = 0;
                 _macroEngine.Macros.Add(cp);
                 RefreshMacroList(_macroEngine.Macros.Count - 1);
             };
-            var btnDelM = MakeMiniBtn(L("删除", "Del"), new Point(146, 360), 62);
+            var btnDelM = MakeMiniBtn(L("删除", "Del"), new Point(146, 352), 62);
             btnDelM.Click += (s, e) => {
                 int i = _lbMacros.SelectedIndex; if (i < 0) return;
                 _macroEngine.Macros.RemoveAt(i);
                 RefreshMacroList(Math.Min(i, _macroEngine.Macros.Count - 1));
             };
-            cMac.Controls.AddRange(new Control[] { _lbMacros, btnNewM, btnDupM, btnDelM });
+            var btnImpSynapse = MakeMiniBtn(L("⚡ 导入雷云宏 (.xml)", "⚡ Import Synapse (.xml)"), new Point(16, 388), 192);
+            btnImpSynapse.BackColor = Color.FromArgb(18, 44, 42);
+            btnImpSynapse.ForeColor = C_ACCENT;
+            btnImpSynapse.FlatAppearance.BorderColor = C_ACCENT;
+            btnImpSynapse.Click += (s, e) => ImportMacros(true);
+            cMac.Controls.AddRange(new Control[] { _lbMacros, btnNewM, btnDupM, btnDelM, btnImpSynapse });
 
             // 右侧：宏属性
             int rx = 222;
@@ -733,17 +738,49 @@ namespace ViperConfig4
             }
         }
 
-        void ImportMacros()
+        void ImportMacros(bool synapseFirst)
         {
-            using (var ofd = new OpenFileDialog { Filter = "ViperConfig4 Macro (*.v4m)|*.v4m|All (*.*)|*.*" })
+            string filter = synapseFirst
+                ? "Razer Synapse Macro (*.xml)|*.xml|ViperConfig4 Macro (*.v4m)|*.v4m|All (*.*)|*.*"
+                : "Macro Files (*.v4m;*.xml)|*.v4m;*.xml|Razer Synapse Macro (*.xml)|*.xml|ViperConfig4 Macro (*.v4m)|*.v4m|All (*.*)|*.*";
+            using (var ofd = new OpenFileDialog
+            {
+                Title = synapseFirst
+                    ? L("选择雷云 3 / 雷云 4 导出的宏文件 (.xml，可多选)", "Select Razer Synapse 3/4 Macro XML (multi-select)")
+                    : L("导入宏文件 (.v4m / 雷云 .xml，可多选)", "Import Macro Files (.v4m / Synapse .xml)"),
+                Filter = filter,
+                Multiselect = true
+            })
             {
                 if (ofd.ShowDialog() != DialogResult.OK) return;
                 try
                 {
-                    var loaded = MacroEngine.Parse(File.ReadAllText(ofd.FileName, Encoding.UTF8));
-                    _macroEngine.Macros.AddRange(loaded);
+                    int totalMacros = 0;
+                    int totalSkippedMoves = 0;
+                    foreach (string path in ofd.FileNames)
+                    {
+                        string content = File.ReadAllText(path, Encoding.UTF8);
+                        string baseName = Path.GetFileNameWithoutExtension(path);
+                        int skipped;
+                        var loaded = MacroEngine.ParseAuto(content, baseName, out skipped);
+                        totalSkippedMoves += skipped;
+                        if (loaded.Count > 0)
+                        {
+                            _macroEngine.Macros.AddRange(loaded);
+                            totalMacros += loaded.Count;
+                        }
+                    }
+                    if (totalMacros == 0)
+                    {
+                        SetStatus(L("⚠ 未在所选文件中识别到有效宏步骤（请确认是从雷云「宏」页面导出的 .xml 文件）", "⚠ No valid macro steps found in selected file(s)."), C_WARN);
+                        return;
+                    }
+                    _macroEngine.SaveToDefault();
                     RefreshMacroList(_macroEngine.Macros.Count - 1);
-                    SetStatus(string.Format(L("✓ 已导入 {0} 个宏", "✓ Imported {0} macros"), loaded.Count), C_ACCENT);
+                    string extra = totalSkippedMoves > 0
+                        ? string.Format(L("（已自动跳过 {0} 条坐标移动事件）", " ({0} mouse-move events skipped)"), totalSkippedMoves)
+                        : "";
+                    SetStatus(string.Format(L("✓ 已导入 {0} 个宏并自动保存{1}，可在右侧绑定触发键", "✓ Imported & saved {0} macro(s){1}"), totalMacros, extra), C_ACCENT);
                 }
                 catch (Exception ex) { SetStatus("✗ " + ex.Message, C_ERR); }
             }

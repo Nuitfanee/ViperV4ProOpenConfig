@@ -228,6 +228,10 @@ namespace ViperConfig4
                     return false;
                 }
             }
+            // 规避雷蛇官方 SFX 自解压包已知 Bug：若源文件或 %TEMP% 残留带 ReadOnly 属性的同名临时文件/目录，
+            // SFX.Program.Main 调用 File.Delete 会直接抛 UnauthorizedAccessException 静默闪退。
+            int removed, remaining;
+            CleanAllUpdaterTempResidue(rel.ResolvedPath, out removed, out remaining);
             try
             {
                 Process.Start(new ProcessStartInfo
@@ -243,6 +247,136 @@ namespace ViperConfig4
                 err = "启动更新器失败（可能取消了管理员授权）：" + ex.Message;
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 清理雷蛇固件 SFX 更新器在 %TEMP% 的全部只读残留（.exe / .zip / 临时目录），
+        /// 并清除程序目录、patched 目录、桌面及指定路径下更新器源文件的只读属性，避免下次副本再次继承只读。
+        /// </summary>
+        public static void CleanAllUpdaterTempResidue(string extraTargetPath, out int removedCount, out int remainingCount)
+        {
+            removedCount = 0;
+            remainingCount = 0;
+            try
+            {
+                // 1. 清除源更新器 .exe 的只读属性（避免 SFX 复制到 %TEMP% 时继承 ReadOnly）
+                var sourceDirs = new List<string>();
+                try
+                {
+                    string exeDir = AppDomain.CurrentDomain.BaseDirectory;
+                    if (!string.IsNullOrEmpty(exeDir))
+                    {
+                        sourceDirs.Add(exeDir);
+                        string patchedDir = Path.Combine(exeDir, "patched");
+                        if (Directory.Exists(patchedDir)) sourceDirs.Add(patchedDir);
+                    }
+                }
+                catch { }
+                try
+                {
+                    string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+                    if (!string.IsNullOrEmpty(desktop) && Directory.Exists(desktop)) sourceDirs.Add(desktop);
+                }
+                catch { }
+
+                if (!string.IsNullOrEmpty(extraTargetPath) && File.Exists(extraTargetPath))
+                {
+                    ClearReadOnly(extraTargetPath);
+                }
+                foreach (string sdir in sourceDirs)
+                {
+                    try
+                    {
+                        foreach (string f in Directory.GetFiles(sdir, "ViperV4Pro_00E600E5_FirmwareUpdater_*.exe", SearchOption.TopDirectoryOnly))
+                            ClearReadOnly(f);
+                    }
+                    catch { }
+                }
+
+                // 2. 清理 %TEMP% 下所有 ViperV4Pro_00E600E5_FirmwareUpdater_* 及 extraTargetPath 同名临时残留
+                string tempDir = Path.GetTempPath();
+                var targetFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var targetDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+                try
+                {
+                    foreach (string f in Directory.GetFiles(tempDir, "ViperV4Pro_00E600E5_FirmwareUpdater_*.exe")) targetFiles.Add(f);
+                    foreach (string f in Directory.GetFiles(tempDir, "ViperV4Pro_00E600E5_FirmwareUpdater_*.zip")) targetFiles.Add(f);
+                    foreach (string d in Directory.GetDirectories(tempDir, "ViperV4Pro_00E600E5_FirmwareUpdater_*")) targetDirs.Add(d);
+                }
+                catch { }
+
+                if (!string.IsNullOrEmpty(extraTargetPath))
+                {
+                    string baseName = Path.GetFileNameWithoutExtension(extraTargetPath);
+                    if (!string.IsNullOrEmpty(baseName))
+                    {
+                        string fExe = Path.Combine(tempDir, baseName + ".exe");
+                        string fZip = Path.Combine(tempDir, baseName + ".zip");
+                        string dDir = Path.Combine(tempDir, baseName);
+                        if (File.Exists(fExe)) targetFiles.Add(fExe);
+                        if (File.Exists(fZip)) targetFiles.Add(fZip);
+                        if (Directory.Exists(dDir)) targetDirs.Add(dDir);
+                    }
+                }
+
+                foreach (string f in targetFiles)
+                {
+                    if (!File.Exists(f)) continue;
+                    try
+                    {
+                        ClearReadOnly(f);
+                        File.Delete(f);
+                        removedCount++;
+                    }
+                    catch
+                    {
+                        if (File.Exists(f)) remainingCount++;
+                    }
+                }
+
+                foreach (string d in targetDirs)
+                {
+                    if (!Directory.Exists(d)) continue;
+                    try
+                    {
+                        foreach (string sub in Directory.GetFiles(d, "*", SearchOption.AllDirectories))
+                            ClearReadOnly(sub);
+                        foreach (string subDir in Directory.GetDirectories(d, "*", SearchOption.AllDirectories))
+                            ClearDirReadOnly(subDir);
+                        ClearDirReadOnly(d);
+                        Directory.Delete(d, true);
+                        removedCount++;
+                    }
+                    catch
+                    {
+                        if (Directory.Exists(d)) remainingCount++;
+                    }
+                }
+            }
+            catch { }
+        }
+
+        static void ClearReadOnly(string filePath)
+        {
+            try
+            {
+                var attr = File.GetAttributes(filePath);
+                if ((attr & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(filePath, attr & ~FileAttributes.ReadOnly);
+            }
+            catch { }
+        }
+
+        static void ClearDirReadOnly(string dirPath)
+        {
+            try
+            {
+                var di = new DirectoryInfo(dirPath);
+                if ((di.Attributes & FileAttributes.ReadOnly) != 0)
+                    di.Attributes = di.Attributes & ~FileAttributes.ReadOnly;
+            }
+            catch { }
         }
     }
 }

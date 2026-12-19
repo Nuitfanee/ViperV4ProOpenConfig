@@ -654,7 +654,7 @@ namespace ViperConfig4
                 DrawCentered(g, L("当前 DPI", "Current DPI"), fLbl, brM, w / 2 - 140, 172);
                 DrawCentered(g, _currentDpi.ToString(), fNum, brW, w / 2 - 140, 210);
 
-                DrawCentered(g, "→", new Font("Segoe UI", 28f, FontStyle.Bold), brG, w / 2, 206);
+                DrawCentered(g, "→", fNum, brG, w / 2, 206);
 
                 DrawCentered(g, L("建议匹配 DPI", "Matched DPI"), fLbl, brG, w / 2 + 140, 172);
                 DrawCentered(g, _recommendedDpi.ToString(), fNum, brG, w / 2 + 140, 210);

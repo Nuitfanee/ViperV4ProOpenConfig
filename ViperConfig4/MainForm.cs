@@ -416,7 +416,7 @@ namespace ViperConfig4
         readonly int[] _rateVals = new[] { 125, 250, 500, 1000, 2000, 4000, 8000 };
         readonly Button[] _rateBtns = new Button[7];
         int _selectedRate = 8000;
-        CheckBox _chkSplitXY;
+        CheckBox _chkSplitXY, _chkDpiStep1;
         readonly RadioButton[] _dpiRadios = new RadioButton[5];
         readonly NumericUpDown[] _dpiX = new NumericUpDown[5];
         readonly NumericUpDown[] _dpiY = new NumericUpDown[5];
@@ -449,6 +449,7 @@ namespace ViperConfig4
         bool _showDevRegs = false;
         readonly QuickPresetCard[] _presetBtns = new QuickPresetCard[4];
         bool _presetBusy = false;
+        bool _animateSensorSlidersOnce = false;
         ToggleSwitch _tglFrameSync, _tglOc16k;
         readonly Button[] _fpsBtns = new Button[5];
         Label _lblFpsCompare, _lblFpsHint;
@@ -884,20 +885,28 @@ namespace ViperConfig4
         ListView _lvButtons;
         System.Windows.Forms.Timer _rawUiTimer;
         long _lastQpc = 0;
-        readonly List<double> _recentIntervalsUs = new List<double>();
+        readonly double[] _recentIntervalsRing = new double[400];
+        int _recentIntervalsHead = 0;
+        int _recentIntervalsCount = 0;
         double _peakHz = 0;
         int _totalPackets = 0;
 
         // Page 4: 固件与更新中心
         Label _lblFwCurBig, _lblFwDongle, _lblFwConnHint, _lblFwCheckResult, _lblFwSha;
         TextBox _txtManifestUrl;
-        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback;
+        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnCleanTemp;
+        System.Windows.Forms.Timer _hotplugTimer;
+        string _lastDevSignature = "";
         DarkComboBox _cmbReleases;
         TextBox _txtChangelog;
         FirmwareManifest _manifest;
 
         // Raw Input Win32 Interop
         const int WM_INPUT = 0x00FF;
+        const int WM_DEVICECHANGE = 0x0219;
+        const int DBT_DEVNODES_CHANGED = 0x0007;
+        const int DBT_DEVICEARRIVAL = 0x8000;
+        const int DBT_DEVICEREMOVECOMPLETE = 0x8004;
         const int RID_INPUT = 0x10000003;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -931,9 +940,16 @@ namespace ViperConfig4
             BuildLayout();
             ApplyLanguage();
 
+            // 按需启停：未勾选 8K 实测/灵敏度配对时保持停表，待机零唤醒
             _rawUiTimer = new System.Windows.Forms.Timer { Interval = 120 };
             _rawUiTimer.Tick += (s, e) => RefreshTimingUi();
-            _rawUiTimer.Start();
+
+            // USB 热插拔防抖定时器（仅在系统发 WM_DEVICECHANGE 时一次性触发，平时彻底停表）
+            _hotplugTimer = new System.Windows.Forms.Timer { Interval = 500 };
+            _hotplugTimer.Tick += (s, e) => {
+                _hotplugTimer.Stop();
+                HandleUsbHotplug();
+            };
 
             Shown += (s, e) => {
                 if (_previewMode) LoadPreviewData();
@@ -1176,7 +1192,13 @@ namespace ViperConfig4
                     Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
                     Cursor = Cursors.Hand
                 };
-                b.Click += (s, e) => { _selectedRate = hz; HighlightRateButtons(); };
+                b.Click += (s, e) => {
+                    _selectedRate = hz;
+                    HighlightRateButtons();
+                    // 实时联动防呆：选中更高 USB 轮询率时，立即灰化所有低于该轮询率的传感器 FPS 按钮
+                    bool canFps = _snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion);
+                    HighlightFpsButtons(canFps, _snap.Sensor.Valid ? _snap.Sensor.ActualSensorFps() : 0);
+                };
                 _rateBtns[i] = b;
                 cRate.Controls.Add(b);
             }
@@ -1213,21 +1235,21 @@ namespace ViperConfig4
             // 分隔细线
             cRate.Controls.Add(new Panel { Location = new Point(16, 136), Size = new Size(CARD_W - 32, 1), BackColor = Color.FromArgb(42, 50, 60) });
 
-            // 第 3 行：4 档一键手感预设（点击即刻生效）
-            cRate.Controls.Add(new Label { Text = L("手感预设", "Presets"), Location = new Point(16, 144), AutoSize = true, ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold) });
-            cRate.Controls.Add(new Label { Text = L("v1.07.00+ 全部 4 档断电重启自动记住 · 支持 Ctrl+Z 撤销", "v1.07.00+ persists all 4 modes · Ctrl+Z Undo"), Location = new Point(82, 145), AutoSize = true, ForeColor = Color.FromArgb(118, 134, 152), Font = new Font("Microsoft YaHei UI", 7.6f) });
+            // 第 3 行：4 档平滑与死区组合按钮（与回报率、传感器帧率完全无关，点击即刻联动滑轨并写入板载）
+            cRate.Controls.Add(new Label { Text = L("平滑组合", "Feel Combo"), Location = new Point(16, 144), AutoSize = true, ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold) });
+            cRate.Controls.Add(new Label { Text = L("与回报率及传感器帧率无关 · 仅一键组合下方死区与落地平滑（断电记住 · Ctrl+Z 撤销）", "Independent of Polling & FPS · Combines Deadzone & Landing Smoothing (Flash persistent)"), Location = new Point(82, 145), AutoSize = true, ForeColor = Color.FromArgb(118, 134, 152), Font = new Font("Microsoft YaHei UI", 7.6f) });
             string[] pTitles = {
-                L("① 原厂默认", "① Stock 8K"),
-                L("② 8K V3P 手感", "② 8K V3P Feel"),
-                L("③ 16K 高频跟手", "③ 16K Sync"),
-                L("④ 自由高响应", "④ Free Async")
+                L("① V4P 原厂柔稳", "① V4P Stock Soft"),
+                L("② V3P 经典均衡", "② V3P Balanced"),
+                L("③ 零死区微平滑", "③ Zero-DZ Crisp"),
+                L("④ 零阻尼极限裸感", "④ Zero-Damp Raw")
             };
-            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Pro"), L("类 V3P", "V3P Feel") };
+            string[] pBadges = { L("默认", "Stock"), L("推荐", "Best"), L("进阶", "Crisp"), L("极限", "Raw") };
             string[] pSubs   = {
-                L("官方出厂手感，较稳偏柔\n适合日常使用或做基准对比", "Factory default smooth feel\nStable baseline comparison"),
-                L("V3P 默认死区 (32) + 等效平滑 (2)\n保留 8K 帧同步 · 干脆跟手", "V3P deadzone (32) + smooth (2)\n8K Frame Sync · Snappy"),
-                L("高频帧同步，微调更敏锐\n适合高刷屏长跟枪与快定位", "High-freq sync, sharp micro-aim\nGreat for high-Hz tracking"),
-                L("关闭帧同步，还原 V3P 冲劲\n急停甩枪更直接 · 随时切回", "Frame Sync OFF, raw V3P punch\nAuto-retrains on exit (00E6)")
+                L("死区 40 + 平滑 32 (开静置降档)\n官方出厂柔稳阻尼 · 适合基准对比", "Deadzone 40 + Smooth 32 (Downshift ON)\nFactory soft feel · Baseline"),
+                L("死区 32 + 平滑 2 (关静置降档)\nV3P 干脆落地 · 稳准跟手首选", "Deadzone 32 + Smooth 2 (Downshift OFF)\nV3P crisp landing · Balanced aim"),
+                L("死区 0 + 平滑 2 (关静置降档)\n零起手门槛 · 保留极微抬放防抖", "Deadzone 0 + Smooth 2 (Downshift OFF)\nInstant start · Micro landing guard"),
+                L("死区 0 + 平滑 0 (阻尼全关)\n100% 原始传感器裸感 · 挑手挑垫", "Deadzone 0 + Smooth 0 (All filters OFF)\n100% raw sensor output")
             };
             Color[] pCols = {
                 Color.FromArgb(148, 163, 184),
@@ -1256,15 +1278,24 @@ namespace ViperConfig4
             }
             p.Controls.Add(cRate);
 
-            // Card 2: DPI 档位（放在传感器精调卡片下方）
-            var cDpi = new CardPanel { Location = new Point(0, 614), Size = new Size(482, 260), CardTitle = L("板载 DPI 档位", "Onboard DPI Stages"), CardSubtitle = L("100 – 50,000 DPI (步进 50)", "100 – 50,000 DPI (step 50)") };
-            _chkSplitXY = new CheckBox { Text = L("独立设置 X / Y", "Split X / Y DPI"), Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED };
+            // Card 2: DPI 档位（支持 1 步进精调与 50 步进快调）
+            var cDpi = new CardPanel { Location = new Point(0, 614), Size = new Size(482, 260), CardTitle = L("板载 DPI 档位", "Onboard DPI Stages"), CardSubtitle = L("100 – 50,000 DPI (支持 1 步进)", "100 – 50,000 DPI (1-DPI Step)") };
+            _chkSplitXY = new CheckBox { Text = L("独立 X / Y", "Split X/Y"), Location = new Point(16, 44), AutoSize = true, ForeColor = C_MUTED };
             _chkSplitXY.CheckedChanged += (s, e) => UpdateDpiSplitUi();
+            _chkDpiStep1 = new CheckBox { Text = L("1 步进精调", "1-DPI Step"), Location = new Point(122, 44), AutoSize = true, ForeColor = C_ACCENT, Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold) };
+            _chkDpiStep1.CheckedChanged += (s, e) => {
+                int inc = _chkDpiStep1.Checked ? 1 : 50;
+                for (int k = 0; k < 5; k++)
+                {
+                    if (_dpiX[k] != null) _dpiX[k].Increment = inc;
+                    if (_dpiY[k] != null) _dpiY[k].Increment = inc;
+                }
+            };
             _btnAddStage = MakeMiniBtn(L("+ 增加档位", "+ Add Stage"), new Point(272, 40), 96);
             _btnDelStage = MakeMiniBtn(L("- 删除末档", "- Remove"), new Point(374, 40), 92);
             _btnAddStage.Click += (s, e) => { if (_stageCount < 5) { _stageCount++; UpdateDpiRowsVisible(); } };
             _btnDelStage.Click += (s, e) => { if (_stageCount > 1) { _stageCount--; UpdateDpiRowsVisible(); } };
-            cDpi.Controls.AddRange(new Control[] { _chkSplitXY, _btnAddStage, _btnDelStage });
+            cDpi.Controls.AddRange(new Control[] { _chkSplitXY, _chkDpiStep1, _btnAddStage, _btnDelStage });
 
             int[] defDpi = new[] { 400, 800, 1600, 3200, 6400 };
             for (int i = 0; i < 5; i++)
@@ -1294,13 +1325,13 @@ namespace ViperConfig4
             _cmbLodPreset.Items.AddRange(new object[] { L("低 (约 1 mm · 极低断开)", "Low (~1 mm)"), L("中 (约 2 mm · 均衡)", "Medium (~2 mm)"), L("高 (约 3 mm · 兼容粗垫)", "High (~3 mm)") });
             _cmbLodPreset.SelectedIndex = 1;
             var lLift = new Label { Text = L("抬升断开", "Lift-Off"), Location = new Point(16, 82), Size = new Size(64, 20), ForeColor = C_MUTED };
-            _sldLodLift = new SmoothSlider { Location = new Point(82, 76), Size = new Size(168, 30), Minimum = 2, Maximum = 26, Compact = true, Accent = C_ACCENT };
+            _sldLodLift = new SmoothSlider { Location = new Point(80, 76), Size = new Size(148, 30), Minimum = 2, Maximum = 26, Compact = true, Accent = C_ACCENT };
             _sldLodLift.SetValueImmediate(11);
-            _lblLodLiftVal = new Label { Text = "11", Location = new Point(254, 82), Size = new Size(96, 20), ForeColor = C_ACCENT, Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Bold) };
+            _lblLodLiftVal = new Label { Text = "11", Location = new Point(232, 82), Size = new Size(120, 20), ForeColor = C_ACCENT, Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             var lLand = new Label { Text = L("落回恢复", "Landing"), Location = new Point(16, 118), Size = new Size(64, 20), ForeColor = C_MUTED };
-            _sldLodLand = new SmoothSlider { Location = new Point(82, 112), Size = new Size(168, 30), Minimum = 1, Maximum = 25, Compact = true, Accent = Color.FromArgb(56, 189, 248) };
+            _sldLodLand = new SmoothSlider { Location = new Point(80, 112), Size = new Size(148, 30), Minimum = 1, Maximum = 25, Compact = true, Accent = Color.FromArgb(56, 189, 248) };
             _sldLodLand.SetValueImmediate(3);
-            _lblLodLandVal = new Label { Text = "3", Location = new Point(254, 118), Size = new Size(96, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.6f, FontStyle.Bold) };
+            _lblLodLandVal = new Label { Text = "3", Location = new Point(232, 118), Size = new Size(120, 20), ForeColor = Color.FromArgb(56, 189, 248), Font = new Font("Microsoft YaHei UI", 8.5f, FontStyle.Bold) };
             Action updateLodLabels = () => {
                 _lblLodLiftVal.Text = string.Format(L("{0} 级 (≈{1:0.0}mm)", "Lv.{0} (~{1:0.0}mm)"), _sldLodLift.Value, 0.8 + (_sldLodLift.Value - 1) * 0.088);
                 _lblLodLandVal.Text = string.Format(L("{0} 级 (≈{1:0.0}mm)", "Lv.{0} (~{1:0.0}mm)"), _sldLodLand.Value, 0.8 + (_sldLodLand.Value - 1) * 0.088);
@@ -1436,7 +1467,26 @@ namespace ViperConfig4
             _sldDeadzone.Markers.Add(new SliderMarker(32, L("32 V3P默认", "32 V3P"), Color.FromArgb(251, 191, 36)));
             _sldDeadzone.Markers.Add(new SliderMarker(40, L("40 V4P默认", "40 V4P"), Color.FromArgb(248, 113, 113)));
             _sldDeadzone.Markers.Add(new SliderMarker(63, L("63 最大", "63"), Color.FromArgb(148, 163, 184)));
-            _sldDeadzone.ValueChanged += (s, e) => _lblDzVal.Text = DescribeDeadzone(_sldDeadzone.Value, _zh);
+            Action syncComboHighlightFromSliders = () => {
+                if (_loadingUi || !_snap.HookActive) return;
+                int dzCur = _sldDeadzone != null ? _sldDeadzone.Value : -1;
+                int ldCur = _sldLanding != null ? _sldLanding.Value : -1;
+                bool dsCur = _chkDownshift != null && _chkDownshift.Checked;
+                int match = -1;
+                if (dzCur == 40 && ldCur == 32 && dsCur) match = 0;
+                else if (dzCur == 32 && ldCur == 2 && !dsCur) match = 1;
+                else if (dzCur == 0 && ldCur == 2 && !dsCur) match = 2;
+                else if (dzCur == 0 && ldCur == 0 && !dsCur) match = 3;
+                for (int i = 0; i < 4; i++)
+                {
+                    if (_presetBtns[i] != null && _presetBtns[i].IsActive != (i == match))
+                    {
+                        _presetBtns[i].IsActive = (i == match);
+                        _presetBtns[i].Invalidate();
+                    }
+                }
+            };
+            _sldDeadzone.ValueChanged += (s, e) => { _lblDzVal.Text = DescribeDeadzone(_sldDeadzone.Value, _zh); syncComboHighlightFromSliders(); };
 
             // 落地平滑滑轨 (0 - 32)
             cAdv.Controls.Add(new Label { Text = L("落地平滑", "Landing Smooth"), Location = new Point(16, 140), AutoSize = true, ForeColor = C_TEXT, Font = new Font("Microsoft YaHei UI", 9.3f, FontStyle.Bold) });
@@ -1456,21 +1506,33 @@ namespace ViperConfig4
             _sldLanding.Markers.Add(new SliderMarker(8, L("8 轻柔", "8 Light"), Color.FromArgb(148, 163, 184)));
             _sldLanding.Markers.Add(new SliderMarker(16, L("16 偏柔", "16 Soft"), Color.FromArgb(251, 191, 36)));
             _sldLanding.Markers.Add(new SliderMarker(32, L("32 V4P默认", "32 V4P"), Color.FromArgb(248, 113, 113)));
-            _sldLanding.ValueChanged += (s, e) => _lblLandVal.Text = DescribeLanding(_sldLanding.Value, _zh);
+            _sldLanding.ValueChanged += (s, e) => { _lblLandVal.Text = DescribeLanding(_sldLanding.Value, _zh); syncComboHighlightFromSliders(); };
 
             // 3 个通俗复选框（横排紧凑，全部人话解释）
             _chkDisableRest = new CheckBox { Text = L("禁止传感器休眠（零唤醒延迟）", "Disable Rest (Zero Wake Lag)"), Location = new Point(16, 218), AutoSize = true, ForeColor = C_TEXT };
             _chkAngleSnap   = new CheckBox { Text = L("直线修正（拉直抖动 · FPS 建议关）", "Angle Snapping (Keep OFF)"), Location = new Point(268, 218), AutoSize = true, ForeColor = C_TEXT };
             _chkDownshift   = new CheckBox { Text = L("静置降档（关掉起步更干脆）", "Idle Downshift (OFF = Crisper)"), Location = new Point(548, 218), AutoSize = true, ForeColor = C_TEXT };
+            _chkDownshift.CheckedChanged += (s, e) => syncComboHighlightFromSliders();
 
             cAdv.Controls.AddRange(new Control[] { _lblHookNotice, _btnRestoreSensor, _lblDzVal, _sldDeadzone, _lblLandVal, _sldLanding, _chkDisableRest, _chkAngleSnap, _chkDownshift });
             p.Controls.Add(cAdv);
 
             // Card 5: 专家寄存器调试条（默认完全隐藏，点右上「高级 / 寄存器」展开）
             // 默认隐藏：十六进制遥测条与 SPI 寄存器调试器（放在首页最底部，点「高级 / 寄存器」展开）
-            _cardTel = new CardPanel { Location = new Point(0, 994), Size = new Size(CARD_W, 64), Visible = false, CardTitle = L("寄存器实时遥测（仅开发者）", "Raw Register Telemetry (Dev)"), CardSubtitle = "" };
-            _lblSensorRegs = new Label { Location = new Point(16, 36), Size = new Size(CARD_W - 32, 22), Font = new Font("Consolas", 8.5f), ForeColor = C_MUTED, Text = "" };
+            _cardTel = new CardPanel { Location = new Point(0, 994), Size = new Size(CARD_W, 68), Visible = false, CardTitle = L("寄存器实时遥测（仅开发者）", "Raw Register Telemetry (Dev)"), CardSubtitle = L("启动时默认零 SPI 干扰，需看实时底层值请点右侧按钮", "Zero-SPI on startup; click button to probe live regs") };
+            _lblSensorRegs = new Label { Location = new Point(16, 40), Size = new Size(CARD_W - 154, 22), Font = new Font("Consolas", 8.5f), ForeColor = C_MUTED, Text = "" };
+            var btnReadLiveTel = MakeMiniBtn(L("读取实时 SPI", "Probe Live SPI"), new Point(CARD_W - 128, 36), 112);
+            btnReadLiveTel.Click += (s, e) => {
+                if (_previewMode || !_snap.Connected || !_snap.HookActive) return;
+                if (_transport.ReadLiveSensorRegisters(_snap.Sensor))
+                {
+                    BindSnapshotToUi();
+                    SetStatus(L("✓ 已读取实时传感器 SPI 寄存器", "✓ Live sensor SPI registers read"), C_ACCENT);
+                }
+                else SetStatus(L("⚠ 读取实时 SPI 寄存器失败", "⚠ Failed to probe live SPI registers"), C_ERR);
+            };
             _cardTel.Controls.Add(_lblSensorRegs);
+            _cardTel.Controls.Add(btnReadLiveTel);
             p.Controls.Add(_cardTel);
 
             _cardDbg = new CardPanel { Location = new Point(0, 1068), Size = new Size(CARD_W, 76), Visible = false, CardTitle = L("寄存器调试器 (SPI Bank/Reg · 仅开发者)", "SPI Register Debugger (Developers Only)"), CardSubtitle = L("普通玩家无需操作 · 默认只读保护，避免误写未知寄存器", "Not needed for daily use · Read-only by default") };
@@ -1555,7 +1617,7 @@ namespace ViperConfig4
             _chkRawMeasure.CheckedChanged += (s, e) => ToggleRawInput(_chkRawMeasure.Checked || (_chkMatchActive != null && _chkMatchActive.Checked));
             _btnRawReset = MakeMiniBtn(L("清零统计", "Reset Stats"), new Point(CARD_W - 114, 46), 98);
             _btnRawReset.Click += (s, e) => {
-                _recentIntervalsUs.Clear(); _peakHz = 0; _totalPackets = 0; _lastQpc = 0;
+                _recentIntervalsHead = 0; _recentIntervalsCount = 0; _peakHz = 0; _totalPackets = 0; _lastQpc = 0;
                 _timingGraph.ClearSamples(); RefreshTimingUi();
             };
             _lblRawStats = new Label { Location = new Point(16, 80), Size = new Size(CARD_W - 32, 24), Font = new Font("Consolas", 9.5f, FontStyle.Bold), ForeColor = C_TEXT, Text = L("当前: 0 Hz | 峰值: 0 Hz | 平均间隔: - us | 抖动(StdDev): - us | 样本: 0", "Live: 0 Hz | Peak: 0 Hz | Avg: - us | Jitter(StdDev): - us | Samples: 0") };
@@ -1582,14 +1644,22 @@ namespace ViperConfig4
                 using (var br = new SolidBrush(Color.FromArgb(32, 39, 48))) e.Graphics.FillRectangle(br, e.Bounds);
                 using (var pen = new Pen(Color.FromArgb(48, 58, 70))) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
                 var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
-                TextRenderer.DrawText(e.Graphics, e.Header.Text, new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold), r, C_MUTED, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                using (var hf = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold))
+                    TextRenderer.DrawText(e.Graphics, e.Header.Text, hf, r, C_MUTED, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
             };
             _lvButtons.DrawSubItem += (s, e) => {
                 Color bg = e.Item.Selected ? C_ACCENTD : ((e.ItemIndex % 2 == 0) ? Color.FromArgb(22, 27, 33) : Color.FromArgb(26, 32, 39));
                 using (var br = new SolidBrush(bg)) e.Graphics.FillRectangle(br, e.Bounds);
                 var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 10, e.Bounds.Height);
-                var f = e.ColumnIndex >= 2 ? new Font("Consolas", 9f) : Font;
-                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, f, r, C_TEXT, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                if (e.ColumnIndex >= 2)
+                {
+                    using (var cf = new Font("Consolas", 9f))
+                        TextRenderer.DrawText(e.Graphics, e.SubItem.Text, cf, r, C_TEXT, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                }
+                else
+                {
+                    TextRenderer.DrawText(e.Graphics, e.SubItem.Text, Font, r, C_TEXT, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
+                }
             };
             cBtn.Controls.Add(_lvButtons);
             p.Controls.Add(cBtn);
@@ -1606,7 +1676,7 @@ namespace ViperConfig4
             p.Controls.Add(cCur);
 
             // Card 2: 检查固件更新 & 推送更新内容 & 用户自主更新/撤销
-            var cUpd = new CardPanel { Location = new Point(0, 138), Size = new Size(CARD_W, 412), CardTitle = L("检查固件更新与版本管理", "Firmware Update & Rollback"), CardSubtitle = L("推送完整更新内容，由你自主决定更新或撤销回滚", "Review changelog & verify SHA-256 before flashing or rolling back") };
+            var cUpd = new CardPanel { Location = new Point(0, 138), Size = new Size(CARD_W, 434), CardTitle = L("检查固件更新与版本管理", "Firmware Update & Rollback"), CardSubtitle = L("推送完整更新内容，由你自主决定更新或撤销回滚", "Review changelog & verify SHA-256 before flashing or rolling back") };
             cUpd.Controls.Add(new Label { Text = L("更新源 (留空读本地仓库，或填 HTTPS 清单 URL):", "Update Source (leave empty for local patched\\ folder, or enter HTTPS manifest URL):"), Location = new Point(16, 48), AutoSize = true, ForeColor = C_MUTED });
             _txtManifestUrl = new TextBox
             {
@@ -1646,9 +1716,9 @@ namespace ViperConfig4
             _btnDoUpdate = new Button
             {
                 Text = L("⬇ 立即更新所选固件", "⬇ Flash Selected Firmware"),
-                Location = new Point(16, 356), Size = new Size(236, 38),
+                Location = new Point(16, 356), Size = new Size(216, 38),
                 BackColor = C_ACCENT, ForeColor = Color.FromArgb(10, 18, 14),
-                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.6f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnDoUpdate.FlatAppearance.BorderSize = 0;
@@ -1657,25 +1727,48 @@ namespace ViperConfig4
             _btnDoRollback = new Button
             {
                 Text = L("↩ 撤销更新 · 无损回滚原厂 v1.04.01", "↩ Rollback to Stock v1.04.01"),
-                Location = new Point(268, 356), Size = new Size(290, 38),
+                Location = new Point(244, 356), Size = new Size(276, 38),
                 BackColor = Color.FromArgb(46, 34, 24), ForeColor = C_WARN,
-                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Bold),
+                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnDoRollback.FlatAppearance.BorderColor = C_WARN;
             _btnDoRollback.FlatAppearance.BorderSize = 1;
             _btnDoRollback.Click += (s, e) => RunRollbackToStock();
 
+            _btnCleanTemp = new Button
+            {
+                Text = L("🧹 清理更新器残留（打不开点此）", "🧹 Clean Updater Temp Cache"),
+                Location = new Point(532, 356), Size = new Size(304, 38),
+                BackColor = C_INPUT, ForeColor = C_TEXT,
+                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _btnCleanTemp.FlatAppearance.BorderColor = Color.FromArgb(64, 78, 96);
+            _btnCleanTemp.FlatAppearance.BorderSize = 1;
+            _btnCleanTemp.Click += (s, e) => {
+                int removed, remaining;
+                FirmwareManager.CleanAllUpdaterTempResidue(null, out removed, out remaining);
+                if (remaining > 0)
+                    SetStatus(L(string.Format("已清理 {0} 项残留，仍有 {1} 项被占用（请先关闭所有更新器窗口后再点一次）。", removed, remaining),
+                                string.Format("Cleaned {0} item(s), {1} still locked (close open updater windows and retry).", removed, remaining)), C_WARN);
+                else if (removed > 0)
+                    SetStatus(L(string.Format("✓ 已彻底清理 {0} 项更新器只读临时残留，并去除源文件只读属性，现在可正常打开更新器。", removed),
+                                string.Format("✓ Cleaned {0} updater temp residue item(s) and cleared read-only flags.", removed)), C_ACCENT);
+                else
+                    SetStatus(L("✓ %TEMP% 无更新器残留，且已清除更新器源文件只读属性。", "✓ No updater temp residue found; source read-only attributes cleared."), C_ACCENT);
+            };
+
             var lblFlashWarn = new Label
             {
-                Location = new Point(572, 358), Size = new Size(264, 36),
-                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.1f),
-                Text = L("提示：刷写前将自动校验 SHA-256，\n请保持 USB 有线直连 (00E5) 勿拔线。", "Note: SHA-256 is verified automatically.\nKeep USB cable (00E5) connected while flashing.")
+                Location = new Point(16, 402), Size = new Size(CARD_W - 32, 22),
+                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 8.2f),
+                Text = L("提示：刷写前将自动清理只读残留并校验 SHA-256，请保持 USB 有线直连 (00E5) 勿拔线。", "Note: Read-only temp cache is auto-cleaned and SHA-256 verified. Keep USB cable (00E5) connected while flashing.")
             };
 
             cUpd.Controls.AddRange(new Control[] {
                 _txtManifestUrl, _btnCheckUpdate, _btnOpenOfficial, _lblFwCheckResult,
-                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, lblFlashWarn
+                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, _btnCleanTemp, lblFlashWarn
             });
             p.Controls.Add(cUpd);
         }
@@ -2021,11 +2114,31 @@ namespace ViperConfig4
             else if (color == C_WARN) ErrorReporter.Log("WARN", msg);
         }
 
+        static string BuildDevSignature(List<DeviceEntry> devs)
+        {
+            if (devs == null || devs.Count == 0) return "";
+            var sb = new StringBuilder();
+            for (int i = 0; i < devs.Count; i++)
+                sb.Append(devs[i].Pid.ToString("X4")).Append('|').Append(devs[i].Path).Append(';');
+            return sb.ToString();
+        }
+
+        void HandleUsbHotplug()
+        {
+            if (_previewMode || IsDisposed) return;
+            var devs = ViperTransport.Discover();
+            string sig = BuildDevSignature(devs);
+            if (sig == _lastDevSignature) return;
+            ErrorReporter.Log("INFO", "USB hotplug detected (Viper device topology changed), auto-refreshing...");
+            RefreshDevices(false);
+        }
+
         void RefreshDevices(bool autoSelect)
         {
             _loadingUi = true;
             _cmbDevices.Items.Clear();
             var devs = ViperTransport.Discover();
+            _lastDevSignature = BuildDevSignature(devs);
             foreach (var d in devs) _cmbDevices.Items.Add(d);
             _loadingUi = false;
 
@@ -2155,14 +2268,17 @@ namespace ViperConfig4
 
                 _stageCount = Math.Max(1, Math.Min(5, _snap.Stages.Count));
                 bool split = false;
+                bool anyFineStep = false;
                 for (int i = 0; i < _snap.Stages.Count && i < 5; i++)
                 {
                     _dpiX[i].Value = Math.Max(100, Math.Min(50000, _snap.Stages[i].X));
                     _dpiY[i].Value = Math.Max(100, Math.Min(50000, _snap.Stages[i].Y));
                     if (_snap.Stages[i].X != _snap.Stages[i].Y) split = true;
+                    if ((_snap.Stages[i].X % 50) != 0 || (_snap.Stages[i].Y % 50) != 0) anyFineStep = true;
                     _dpiRadios[i].Checked = (_snap.ActiveStage == i + 1);
                 }
                 _chkSplitXY.Checked = split;
+                if (_chkDpiStep1 != null && anyFineStep) _chkDpiStep1.Checked = true;
                 UpdateDpiRowsVisible();
                 UpdateDpiSplitUi();
 
@@ -2201,9 +2317,13 @@ namespace ViperConfig4
                     ? Color.FromArgb(251, 146, 60)
                     : (t.Valid && t.Reg24_41 == 0x10 ? Color.FromArgb(56, 189, 248) : C_ACCENT);
                 _lblSensorRegs.Text = t.Valid
-                    ? string.Format(L("PID:0x{0:X2} | 0F/10:{1:X2}/{2:X2} | SQUAL:0x{3:X2} | b24:40/41/46:{4:X2}/{5:X2}/{6:X2} | b6:53:{7:X2} | 平滑:{8:X2}/{9:X2} | b0:40:{10:X2}",
-                                      "PID:0x{0:X2} | 0F/10:{1:X2}/{2:X2} | SQUAL:0x{3:X2} | b24:40/41/46:{4:X2}/{5:X2}/{6:X2} | b6:53:{7:X2} | Smooth:{8:X2}/{9:X2} | b0:40:{10:X2}"),
-                        t.ProductId, t.Reg0_0F, t.Reg0_10, t.Reg0_07, t.Reg24_40, t.Reg24_41, t.Reg24_46, t.Reg6_53, t.Reg12_4D, t.Reg24_54, t.Reg0_40)
+                    ? (t.LiveSpiRead
+                        ? string.Format(L("[实时SPI] PID:0x{0:X2} | SQUAL:0x{1:X2} | b24:40/41/46:{2:X2}/{3:X2}/{4:X2} | b6:53:{5:X2} | 平滑:{6:X2}/{7:X2} | b0:40:{8:X2}",
+                                          "[Live SPI] PID:0x{0:X2} | SQUAL:0x{1:X2} | b24:40/41/46:{2:X2}/{3:X2}/{4:X2} | b6:53:{5:X2} | Smooth:{6:X2}/{7:X2} | b0:40:{8:X2}"),
+                            t.ProductId, t.Reg0_07, t.Reg24_40, t.Reg24_41, t.Reg24_46, t.Reg6_53, t.Reg12_4D, t.Reg24_54, t.Reg0_40)
+                        : string.Format(L("[零干扰RAM] 持久:{0} | flags:0x{1:X2} | 死区:{2} | 平滑:{3:X2}/{4:X2} | FPS:{5}（点击右侧读取实时 SPI）",
+                                          "[Zero-SPI RAM] Active:{0} | flags:0x{1:X2} | DZ:{2} | Smooth:{3:X2}/{4:X2} | FPS:{5}"),
+                            t.PersistActive ? "ON" : "Stock", t.PersistFlags, t.DeadzoneRaw, t.Reg12_4D, t.Reg24_54, t.PersistFpsOverride))
                     : L("需要刷入 Livehook 固件 (v1.05.00+) 才可读取传感器内部寄存器", "Livehook firmware (v1.05.00+) required to read sensor registers");
 
                 bool hookOn = _snap.HookActive && t.Valid;
@@ -2245,29 +2365,48 @@ namespace ViperConfig4
 
                 if (hookOn)
                 {
+                    int actFps = t.ActualSensorFps();
+                    bool can8kSync = (_snap.PollingRateHz >= 8000) || (actFps >= 8000);
                     bool fsOn = t.FrameSyncEnabled;
-                    bool ocOn = t.Is16KActive && fsOn;
+                    bool ocOn = can8kSync && t.Is16KActive && fsOn;
                     _tglFrameSync.SetCheckedSilent(fsOn);
                     _tglOc16k.SetCheckedSilent(ocOn);
-                    _tglOc16k.Enabled = fsOn;
-                    _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
-                                              : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
-                    _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
-                                                : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("重启为 8K", "Reboot: 8K"))
-                                                        : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
+                    _tglFrameSync.Enabled = can8kSync;
+                    _tglOc16k.Enabled = can8kSync && fsOn;
+                    if (!can8kSync)
+                    {
+                        _lblFsPersist.Text = L("仅 8K 帧率下可开关", "8K FPS only");
+                        _lbl16kPersist.Text = L("仅 8K 帧率下可用", "8K FPS only");
+                    }
+                    else
+                    {
+                        _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
+                                                  : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
+                        _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
+                                                    : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("● 当前为 8K 帧率", "● Active: 8K"))
+                                                            : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
+                    }
 
                     _chkDisableRest.Checked = t.DisableRest;
                     _chkAngleSnap.Checked = (t.AngleSnapping == 1);
                     _chkDownshift.Checked = t.CpiDownshift;
                     int dz = Math.Max(0, Math.Min(63, t.DeadzoneRaw));
-                    _sldDeadzone.SetValueImmediate(dz);
-                    _lblDzVal.Text = DescribeDeadzone(dz, _zh);
                     int lv = RegsToLandingSlider(t.Reg12_4D, t.Reg24_54);
-                    _sldLanding.SetValueImmediate(lv);
+                    if (_animateSensorSlidersOnce)
+                    {
+                        _animateSensorSlidersOnce = false;
+                        _sldDeadzone.Value = dz;
+                        _sldLanding.Value = lv;
+                    }
+                    else
+                    {
+                        _sldDeadzone.SetValueImmediate(dz);
+                        _sldLanding.SetValueImmediate(lv);
+                    }
+                    _lblDzVal.Text = DescribeDeadzone(dz, _zh);
                     _lblLandVal.Text = DescribeLanding(lv, _zh);
 
                     _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
-                    int actFps = t.ActualSensorFps();
                     HighlightFpsButtons(hookOn && isV7, actFps);
                     _lblFpsCompare.Text = string.Format(L("实时：USB {0} Hz  →  传感器 {1} FPS", "Live: USB {0} Hz → Sensor {1} FPS"), _snap.PollingRateHz, actFps);
                     _lblFpsHint.Text = _selectedFpsMode == 0
@@ -2353,6 +2492,26 @@ namespace ViperConfig4
 
             if (_currentTab == 0)
             {
+                // 1) 防呆前置联动：如果新选的 USB 轮询率高于当前锁定的传感器 FPS，先自动清除过低 FPS 锁（恢复自动跟随），再切轮询率！
+                byte desiredFpsOverride = _snap.Sensor.PersistFpsOverride;
+                bool fpsAutoAdjusted = false;
+                if (_snap.HookActive && _snap.Sensor.PersistSupported && desiredFpsOverride != 0)
+                {
+                    int ovHz = ViperTransport.FpsModeToHz(desiredFpsOverride);
+                    if (ovHz > 0 && ovHz < _selectedRate)
+                    {
+                        desiredFpsOverride = 0;
+                        fpsAutoAdjusted = true;
+                        byte dz0 = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
+                        byte la0, lb0;
+                        LandingSliderToRegs(_sldLanding.Value, out la0, out lb0);
+                        bool fs0 = _tglFrameSync.Checked;
+                        bool oc0 = fs0 && _tglOc16k.Checked;
+                        _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz0, la0, lb0, oc0, !fs0, 0);
+                        log.Add(L("FPS防呆:已自动恢复跟随", "FPS-Guard:Auto"));
+                    }
+                }
+
                 if (_selectedRate != _snap.PollingRateHz)
                 {
                     bool ok = _transport.SetPollingRate(_selectedRate);
@@ -2387,28 +2546,40 @@ namespace ViperConfig4
                     bool ledOk = _transport.SetDongleLeds((byte)_cmbLeds[0].SelectedIndex, (byte)_cmbLeds[1].SelectedIndex, (byte)_cmbLeds[2].SelectedIndex);
                     allOk &= ledOk; log.Add("LED:" + (ledOk ? "OK" : "FAIL"));
                 }
-                if (_snap.HookActive)
+                if (_snap.HookActive && !fpsAutoAdjusted)
                 {
                     byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
                     byte landA, landB;
                     LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
                     bool fsOn = _tglFrameSync.Checked;
                     bool oc16k = fsOn && _tglOc16k.Checked;
-                    if (_snap.Sensor.PersistSupported)
+                    // 仅当传感器参数确有变化时才写 Flash，避免只切轮询率（如 8K→2K）时多余重刷传感器造成抖动！
+                    var st = _snap.Sensor;
+                    bool sensorChanged = !st.Valid ||
+                        _chkDisableRest.Checked != st.DisableRest ||
+                        _chkAngleSnap.Checked != (st.AngleSnapping == 1) ||
+                        _chkDownshift.Checked != st.CpiDownshift ||
+                        dz != (byte)st.DeadzoneRaw ||
+                        landA != st.Reg12_4D || landB != st.Reg24_54 ||
+                        fsOn != st.FrameSyncEnabled || oc16k != st.Is16KActive;
+                    if (sensorChanged)
                     {
-                        bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
-                        allOk &= ok;
-                        log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
-                    }
-                    else
-                    {
-                        bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
-                        bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
-                        bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
-                        bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
-                        bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
-                        allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
-                        log.Add("传感器:" + ((ok1 && ok2 && ok3 && ok4 && ok5) ? "OK" : "PARTIAL"));
+                        if (_snap.Sensor.PersistSupported)
+                        {
+                            bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, desiredFpsOverride);
+                            allOk &= ok;
+                            log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
+                        }
+                        else
+                        {
+                            bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
+                            bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
+                            bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
+                            bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
+                            bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
+                            allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
+                            log.Add("传感器:" + ((ok1 && ok2 && ok3 && ok4 && ok5) ? "OK" : "PARTIAL"));
+                        }
                     }
                 }
             }
@@ -2428,30 +2599,9 @@ namespace ViperConfig4
             }
             else if (_currentTab == 2)
             {
-                if (!_snap.HookActive) { SetStatus("未检测到 Livehook，无法写入传感器寄存器。", C_WARN); return; }
-                byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
-                byte landA, landB;
-                LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
-                bool fsOn = _tglFrameSync.Checked;
-                bool oc16k = fsOn && _tglOc16k.Checked;
-
-                if (_snap.Sensor.PersistSupported)
-                {
-                    // 保留当前的 16K、帧同步与独立传感器 FPS 状态一起写入板载 Flash（断电不丢失）
-                    bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
-                    allOk &= ok;
-                    log.Add(ok ? "板载Flash持久化+传感器生效:OK" : "持久化写入:FAIL");
-                }
-                else
-                {
-                    bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
-                    bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
-                    bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
-                    bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
-                    bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
-                    allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
-                    log.Add(string.Format("临时寄存器:{0}", allOk ? "OK" : "PARTIAL"));
-                }
+                // 第 2 页是「按键与宏」，点底部应用按钮直接保存 6 键板载配置（不再误写首页传感器寄存器！）
+                SaveSixButtonsToMouse();
+                return;
             }
 
             ReadSnapshotAndBind();
@@ -2462,20 +2612,23 @@ namespace ViperConfig4
         void HighlightFpsButtons(bool enabled, int actualFps)
         {
             int[] fpsMap = new int[] { 0, 2000, 4000, 8000, 16000 };
+            int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
             for (int i = 1; i <= 4; i++)
             {
                 if (_fpsBtns[i] == null) continue;
+                // 防呆：传感器内部 FPS 必须 >= 当前选中的 USB 轮询率，低于轮询率的档位自动灰化禁选！
+                bool allowed = enabled && (fpsMap[i] >= curRate);
                 bool isLive = (actualFps == fpsMap[i]);
-                _fpsBtns[i].Enabled = enabled;
-                if (isLive)
+                _fpsBtns[i].Enabled = allowed;
+                if (isLive && allowed)
                 {
                     _fpsBtns[i].BackColor = (i == 4) ? Color.FromArgb(18, 52, 74) : Color.FromArgb(18, 56, 36);
                     _fpsBtns[i].ForeColor = (i == 4) ? Color.FromArgb(56, 189, 248) : C_ACCENT;
                 }
                 else
                 {
-                    _fpsBtns[i].BackColor = C_INPUT;
-                    _fpsBtns[i].ForeColor = enabled ? C_TEXT : Color.FromArgb(95, 104, 114);
+                    _fpsBtns[i].BackColor = allowed ? C_INPUT : Color.FromArgb(24, 28, 34);
+                    _fpsBtns[i].ForeColor = allowed ? C_TEXT : Color.FromArgb(72, 80, 90);
                 }
             }
             if (_fpsBtns[0] != null)
@@ -2490,6 +2643,16 @@ namespace ViperConfig4
         void OnSensorFpsClick(byte fpsMode)
         {
             if (_presetBusy) return;
+            int targetRate = (_currentTab == 0 && _selectedRate > 0) ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            int targetFps = ViperTransport.FpsModeToHz(fpsMode);
+            if (targetFps > 0 && targetFps < targetRate)
+            {
+                SetStatus(string.Format(
+                    L("⚠ 防呆拦截：传感器 FPS ({0}) 不能低于当前 USB 轮询率 ({1} Hz)，请先降低轮询率或选更高 FPS！",
+                      "⚠ Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!"),
+                    targetFps, targetRate), C_WARN);
+                return;
+            }
             if (_previewMode)
             {
                 _selectedFpsMode = fpsMode;
@@ -2506,10 +2669,14 @@ namespace ViperConfig4
             Application.DoEvents();
             try
             {
-                // 如果用户刚在首页点了新的 USB 回报率（如 1K Hz）还没点应用，先顺手切过去再应用独立 FPS
+                // 如果用户刚在首页点了新的 USB 回报率（如 2K Hz）还没点应用，先顺手切过去并确认成功后再应用独立 FPS
                 if (_currentTab == 0 && _selectedRate > 0 && _selectedRate <= 8000 && _selectedRate != _snap.PollingRateHz)
                 {
-                    _transport.SetPollingRate(_selectedRate);
+                    if (!_transport.SetPollingRate(_selectedRate))
+                    {
+                        SetStatus(L("⚠ 切换 USB 轮询率失败，已中止传感器 FPS 修改以防参数倒挂。", "⚠ Polling rate switch failed; aborted FPS change to prevent mismatch."), C_ERR);
+                        return;
+                    }
                     System.Threading.Thread.Sleep(160);
                     _snap.PollingRateHz = _selectedRate;
                 }
@@ -2553,7 +2720,7 @@ namespace ViperConfig4
             try
             {
                 string detail;
-                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail);
+                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail, _snap.PollingRateHz);
                 ReadSnapshotAndBind();
                 if (ok) PushHistory(fsOn ? (oc16k ? "开启 16K" : "开启帧同步") : "关闭帧同步", beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? C_ACCENT : C_ERR);
@@ -2568,19 +2735,34 @@ namespace ViperConfig4
         void ApplyQuickPresetClick(int presetIdx)
         {
             if (_presetBusy) return;
-            if (_previewMode) { SetStatus("离线预览模式下不会写入设备。", C_WARN); return; }
-            if (!_snap.Connected || !_snap.HookActive) { SetStatus("未检测到 Livehook，无法切换传感器档位。", C_WARN); return; }
+            string[] names = { "① V4P 原厂柔稳", "② V3P 经典均衡", "③ 零死区微平滑", "④ 零阻尼极限裸感" };
+            if (_previewMode)
+            {
+                int[] dzArr = { 40, 32, 0, 0 };
+                byte[] laArr = { 0x02, 0x02, 0x02, 0x00 };
+                byte[] lbArr = { 0x20, 0x02, 0x02, 0x00 };
+                bool[] dsArr = { true, false, false, false };
+                _snap.Sensor.Reg6_6B = (byte)dzArr[presetIdx];
+                _snap.Sensor.Reg12_4D = laArr[presetIdx];
+                _snap.Sensor.Reg24_54 = lbArr[presetIdx];
+                _snap.Sensor.Reg5_44 = dsArr[presetIdx] ? (byte)0x44 : (byte)0x04;
+                _animateSensorSlidersOnce = true;
+                BindSnapshotToUi();
+                SetStatus("✓ [预览] 已切至 " + names[presetIdx] + "（仅调整死区与平滑，不改回报率与帧率）", C_ACCENT);
+                return;
+            }
+            if (!_snap.Connected || !_snap.HookActive) { SetStatus("未检测到 Livehook，无法切换平滑组合。", C_WARN); return; }
 
             _presetBusy = true;
             Cursor = Cursors.WaitCursor;
             var beforeSnap = _snap.Clone();
-            string[] names = { "① 原厂默认", "② 8K V3P 手感", "③ 16K 高频跟手", "④ 自由高响应" };
-            SetStatus("正在切换至 " + names[presetIdx] + " ...", C_WARN);
+            SetStatus("正在切换平滑组合至 " + names[presetIdx] + " ...", C_WARN);
             Application.DoEvents();
             try
             {
                 string detail;
-                bool ok = _transport.ApplyQuickPreset(presetIdx, _snap.Sensor.PersistSupported, out detail);
+                bool ok = _transport.ApplyQuickPreset(presetIdx, _snap.Sensor.PersistSupported, out detail, _snap.PollingRateHz);
+                _animateSensorSlidersOnce = true;
                 ReadSnapshotAndBind();
                 if (ok) PushHistory("切至 " + names[presetIdx], beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? C_ACCENT : C_ERR);
@@ -2596,7 +2778,7 @@ namespace ViperConfig4
         {
             if (_previewMode || !_snap.HookActive) return;
             var beforeSnap = _snap.Clone();
-            bool ok = _transport.RestoreStock8kSensorBaseline();
+            bool ok = _transport.RestoreStock8kSensorBaseline(_snap.PollingRateHz);
             ReadSnapshotAndBind();
             if (ok) PushHistory("恢复 V4 原厂 8K 传感器基线", beforeSnap, _snap.Clone());
             SetStatus(ok ? "✓ 已一键恢复 V4 原厂 8K 传感器基线并清除持久覆盖（可 Ctrl+Z 撤销）！" : "⚠ 恢复基线时发生读写错误，请重试。", ok ? C_ACCENT : C_ERR);
@@ -2648,10 +2830,24 @@ namespace ViperConfig4
             };
             RegisterRawInputDevices(rid, 1, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
             _lastQpc = 0;
+            if (_rawUiTimer != null)
+            {
+                if (enable) _rawUiTimer.Start();
+                else _rawUiTimer.Stop();
+            }
         }
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_DEVICECHANGE && !_previewMode && _hotplugTimer != null)
+            {
+                int ev = m.WParam.ToInt32();
+                if (ev == DBT_DEVNODES_CHANGED || ev == DBT_DEVICEARRIVAL || ev == DBT_DEVICEREMOVECOMPLETE)
+                {
+                    _hotplugTimer.Stop();
+                    _hotplugTimer.Start();
+                }
+            }
             if (m.Msg == WM_INPUT && ((_chkRawMeasure != null && _chkRawMeasure.Checked) || (_chkMatchActive != null && _chkMatchActive.Checked)))
             {
                 uint hdrSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
@@ -2669,8 +2865,9 @@ namespace ViperConfig4
                             double us = (now - _lastQpc) * 1000000.0 / Stopwatch.Frequency;
                             if (us >= 25.0 && us <= 2500.0)
                             {
-                                _recentIntervalsUs.Add(us);
-                                if (_recentIntervalsUs.Count > 400) _recentIntervalsUs.RemoveAt(0);
+                                _recentIntervalsRing[_recentIntervalsHead] = us;
+                                _recentIntervalsHead = (_recentIntervalsHead + 1) % _recentIntervalsRing.Length;
+                                if (_recentIntervalsCount < _recentIntervalsRing.Length) _recentIntervalsCount++;
                                 _timingGraph.AddSample(us);
                                 _totalPackets++;
                             }
@@ -2685,13 +2882,13 @@ namespace ViperConfig4
         void RefreshTimingUi()
         {
             if (_currentTab == 3 && _chkMatchActive != null && _chkMatchActive.Checked) UpdateMatcherUi();
-            if (_currentTab != 3 || _recentIntervalsUs.Count < 4) return;
+            if (_currentTab != 3 || _recentIntervalsCount < 4) return;
             double sum = 0;
-            int n = _recentIntervalsUs.Count;
-            for (int i = 0; i < n; i++) sum += _recentIntervalsUs[i];
+            int n = _recentIntervalsCount;
+            for (int i = 0; i < n; i++) sum += _recentIntervalsRing[i];
             double avg = sum / n;
             double varSum = 0;
-            for (int i = 0; i < n; i++) { double d = _recentIntervalsUs[i] - avg; varSum += d * d; }
+            for (int i = 0; i < n; i++) { double d = _recentIntervalsRing[i] - avg; varSum += d * d; }
             double std = Math.Sqrt(varSum / n);
             double hz = avg > 0 ? 1000000.0 / avg : 0;
             if (hz > _peakHz && hz <= 9000) _peakHz = hz;
@@ -2735,6 +2932,9 @@ namespace ViperConfig4
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            try { ToggleRawInput(false); } catch { }
+            if (_rawUiTimer != null) { _rawUiTimer.Stop(); _rawUiTimer.Dispose(); _rawUiTimer = null; }
+            if (_hotplugTimer != null) { _hotplugTimer.Stop(); _hotplugTimer.Dispose(); _hotplugTimer = null; }
             _transport.Dispose();
             base.OnFormClosed(e);
         }
