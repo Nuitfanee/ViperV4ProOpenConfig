@@ -363,7 +363,9 @@ namespace ViperConfig4
             _tglMacroMaster.AccessibleName = L("宏引擎", "Macro engine");
             _tglMacroMaster.CheckedChanged += (s,e) => { _macroEngine.SetEnabled(_tglMacroMaster.Checked); SyncMacroMasterUi(); };
             _lblMacroMaster = Caption(p, "", 50, 0, 340, 32, 14, true);
-            ActionButton(p, "", "folder-open", 598, 0, 34, ImportMacros, L("导入宏", "Import macros"));
+            ActionButton(p, L("导入雷云宏", "Import Synapse"), "file-text", 402, 0, 182, () => ImportMacros(true),
+                L("雷云 3 / 4 宏文件 (.xml)", "Synapse 3 / 4 macros (.xml)"));
+            ActionButton(p, "", "folder-open", 598, 0, 34, () => ImportMacros(false), L("导入宏 (.v4m / .xml)", "Import macros (.v4m / .xml)"));
             ActionButton(p, "", "download", 641, 0, 34, ExportMacros, L("导出宏", "Export macros"));
             ActionButton(p, L("保存宏", "Save macros"), "save", 714, 0, 166, () => {
                 _macroEngine.SaveToDefault();
@@ -772,17 +774,38 @@ namespace ViperConfig4
             }
         }
 
-        void ImportMacros()
+        void ImportMacros(bool synapseFirst)
         {
-            using (var ofd = new OpenFileDialog { Filter = Program.ProductName + " Macro (*.v4m)|*.v4m|All (*.*)|*.*" })
+            using (var ofd = new OpenFileDialog {
+                Title = synapseFirst ? L("导入雷云 3 / 4 宏", "Import Synapse 3 / 4 macros") : L("导入宏", "Import macros"),
+                Filter = L("宏文件", "Macro files") + " (*.v4m;*.xml)|*.v4m;*.xml|Razer Synapse (*.xml)|*.xml|" +
+                    Program.ProductName + " (*.v4m)|*.v4m|" + L("所有文件", "All files") + " (*.*)|*.*",
+                FilterIndex = synapseFirst ? 2 : 1, Multiselect = true
+            })
             {
-                if (ofd.ShowDialog() != DialogResult.OK) return;
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {
-                    var loaded = MacroEngine.Parse(File.ReadAllText(ofd.FileName, Encoding.UTF8));
+                    var loaded = new List<MacroDef>();
+                    int skipped = 0;
+                    foreach (var path in ofd.FileNames)
+                    {
+                        int moves;
+                        loaded.AddRange(MacroEngine.ParseAuto(File.ReadAllText(path, Encoding.UTF8),
+                            Path.GetFileNameWithoutExtension(path), out moves));
+                        skipped += moves;
+                    }
+                    if (loaded.Count == 0)
+                    {
+                        SetStatus(L("未找到有效的宏步骤", "No valid macro steps found."), C_WARN);
+                        return;
+                    }
                     _macroEngine.Macros.AddRange(loaded);
+                    _macroEngine.SaveToDefault();
                     RefreshMacroList(_macroEngine.Macros.Count - 1);
-                    SetStatus(string.Format(L("✓ 已导入 {0} 个宏", "✓ Imported {0} macros"), loaded.Count), C_ACCENT);
+                    var message = string.Format(L("已导入 {0} 个宏", "Imported {0} macro(s)"), loaded.Count);
+                    if (skipped > 0) message += string.Format(L("，跳过 {0} 条鼠标移动事件", "; skipped {0} mouse movements"), skipped);
+                    SetStatus(message, C_ACCENT);
                 }
                 catch (Exception ex) { SetStatus("✗ " + ex.Message, C_ERR); }
             }

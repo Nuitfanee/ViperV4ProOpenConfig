@@ -70,6 +70,7 @@ namespace ViperConfig4
         public byte Reg24_54;       // b24:54 (Landing smooth B: stock 0x20)
 
         // v1.06.00+ 板载 Flash 掉电持久化状态
+        public bool LiveSpiRead;        // true=已执行真实 SPI 寄存器读取；false=零干扰从板载 RAM 持久化槽推导
         public bool PersistSupported;
         public bool PersistActive;
         public byte PersistFlags;
@@ -135,13 +136,11 @@ namespace ViperConfig4
         public int ActiveQuickPresetIndex()
         {
             if (!Valid) return -1;
-            if (Reg24_40 == 0x00 && Reg24_46 == 0x00) return 3; // ④ 自由异步 · 极脆版
-            if (Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41) return 2; // ③ 16K 无损锁相 · 极脆版
-            if (Reg24_41 == 0x11 && Reg24_46 == 0x80 && Reg24_40 == 0x41)
-            {
-                if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x20 && !CpiDownshift) return 1; // ② 8K V3P 手感
-                if (Reg12_4D == 0x02 && Reg24_54 == 0x20 && DeadzoneRaw == 0x28 && CpiDownshift) return 0;  // ① 原厂 8K
-            }
+            // 纯死区 + 落地平滑 + 静置降档组合匹配（与 USB 回报率、传感器 FPS 及帧同步开关 100% 独立解耦）
+            if (Reg12_4D == 0x02 && Reg24_54 == 0x20 && DeadzoneRaw == 0x28 && CpiDownshift)  return 0; // ① V4P 原厂柔稳 (40 / 32)
+            if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x20 && !CpiDownshift) return 1; // ② V3P 经典均衡 (32 / 2)
+            if (Reg12_4D == 0x02 && Reg24_54 == 0x02 && DeadzoneRaw == 0x00 && !CpiDownshift) return 2; // ③ 零死区微平滑 (0 / 2)
+            if (Reg12_4D == 0x00 && Reg24_54 == 0x00 && DeadzoneRaw == 0x00 && !CpiDownshift) return 3; // ④ 零阻尼极限裸感 (0 / 0)
             return -1;
         }
     }
@@ -223,13 +222,13 @@ namespace ViperConfig4
         public const int CURVE_POINTS = 250;
         public const int DPI_MIN = 100;
         public const int DPI_MAX = 50000;
-        public const int DPI_STEP = 50;
+        public const int DPI_STEP = 1;
 
         static readonly IntPtr INVALID_HANDLE = new IntPtr(-1);
         readonly object _lock = new object();
-        IntPtr _handle = INVALID_HANDLE;
+        string _devicePath;
         public ushort ActivePid { get; private set; }
-        public bool IsOpen { get { return _handle != INVALID_HANDLE; } }
+        public bool IsOpen { get { return !string.IsNullOrEmpty(_devicePath); } }
 
         [StructLayout(LayoutKind.Sequential)]
         struct SP_DEVICE_INTERFACE_DATA
@@ -309,11 +308,15 @@ namespace ViperConfig4
             }
         }
 
-        public static int NormalizeDpi(int dpi)
+        public static int NormalizeDpi(int dpi, int step = 1)
         {
             if (dpi < DPI_MIN) dpi = DPI_MIN;
             if (dpi > DPI_MAX) dpi = DPI_MAX;
-            return ((dpi + DPI_STEP / 2) / DPI_STEP) * DPI_STEP;
+            if (step <= 1) return dpi;
+            int rounded = ((dpi + step / 2) / step) * step;
+            if (rounded < DPI_MIN) rounded = DPI_MIN;
+            if (rounded > DPI_MAX) rounded = DPI_MAX;
+            return rounded;
         }
 
         public static List<DeviceEntry> Discover()
@@ -386,9 +389,12 @@ namespace ViperConfig4
             lock (_lock)
             {
                 Close();
-                if (dev == null) return false;
-                _handle = CreateFileW(dev.Path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
-                if (_handle == INVALID_HANDLE) return false;
+                if (dev == null || string.IsNullOrEmpty(dev.Path)) return false;
+                // 按需短连接探测：验证设备可打开后立即关闭句柄，待机时零 HID 句柄占用
+                IntPtr probe = CreateFileW(dev.Path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (probe == INVALID_HANDLE) return false;
+                CloseHandle(probe);
+                _devicePath = dev.Path;
                 ActivePid = dev.Pid;
                 return true;
             }
@@ -398,11 +404,7 @@ namespace ViperConfig4
         {
             lock (_lock)
             {
-                if (_handle != INVALID_HANDLE)
-                {
-                    CloseHandle(_handle);
-                    _handle = INVALID_HANDLE;
-                }
+                _devicePath = null;
                 ActivePid = 0;
             }
         }
@@ -415,53 +417,62 @@ namespace ViperConfig4
             status = -1;
             lock (_lock)
             {
-                if (_handle == INVALID_HANDLE) return false;
-                byte[] t = new byte[REPORT_BYTES];
-                byte[] r = new byte[REPORT_BYTES];
-                if (args != null && len > 0) Array.Copy(args, 0, t, 9, len);
-                t[2] = txid; t[6] = (byte)len; t[7] = cls; t[8] = cmd;
-                t[89] = PacketXor(t);
-
-                bool readOnly = (cmd & 0x80) != 0;
-                if (cls == 11 && cmd == 0x86 && len >= 1) readOnly = (t[9] == 2 || t[9] == 4);
-
-                for (int attempt = 0; attempt < 3; attempt++)
+                if (string.IsNullOrEmpty(_devicePath)) return false;
+                IntPtr h = CreateFileW(_devicePath, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                if (h == INVALID_HANDLE) return false;
+                try
                 {
-                    if (!HidD_SetFeature(_handle, t, REPORT_BYTES)) return false;
-                    Thread.Sleep(attempt == 0 ? 22 : 55);
-                    bool matched = false;
-                    for (int poll = 0; poll < 8; poll++)
+                    byte[] t = new byte[REPORT_BYTES];
+                    byte[] r = new byte[REPORT_BYTES];
+                    if (args != null && len > 0) Array.Copy(args, 0, t, 9, len);
+                    t[2] = txid; t[6] = (byte)len; t[7] = cls; t[8] = cmd;
+                    t[89] = PacketXor(t);
+
+                    bool readOnly = (cmd & 0x80) != 0;
+                    if (cls == 11 && cmd == 0x86 && len >= 1) readOnly = (t[9] == 2 || t[9] == 4);
+
+                    for (int attempt = 0; attempt < 3; attempt++)
                     {
-                        Array.Clear(r, 0, r.Length);
-                        if (!HidD_GetFeature(_handle, r, REPORT_BYTES)) return false;
-                        if (r[0] == 0 && r[2] == t[2] && r[7] == t[7] && r[8] == t[8] && r[89] == PacketXor(r))
+                        if (!HidD_SetFeature(h, t, REPORT_BYTES)) return false;
+                        Thread.Sleep(attempt == 0 ? 22 : 55);
+                        bool matched = false;
+                        for (int poll = 0; poll < 8; poll++)
                         {
-                            matched = true;
-                            status = r[1];
-                            if (status == 2)
+                            Array.Clear(r, 0, r.Length);
+                            if (!HidD_GetFeature(h, r, REPORT_BYTES)) return false;
+                            if (r[0] == 0 && r[2] == t[2] && r[7] == t[7] && r[8] == t[8] && r[89] == PacketXor(r))
                             {
-                                if (cls == 11 && cmd == 0x86)
+                                matched = true;
+                                status = r[1];
+                                if (status == 2)
                                 {
-                                    bool validAck = (t[9] == 3 || t[9] == 4)
-                                        ? (r[9] == 0xAA)
-                                        : (r[9] == 0xAA && r[10] == t[10] && r[11] == t[11]);
-                                    if (!validAck)
+                                    if (cls == 11 && cmd == 0x86)
                                     {
-                                        status = 5;
-                                        return false;
+                                        bool validAck = (t[9] == 3 || t[9] == 4)
+                                            ? (r[9] == 0xAA)
+                                            : (r[9] == 0xAA && r[10] == t[10] && r[11] == t[11]);
+                                        if (!validAck)
+                                        {
+                                            status = 5;
+                                            return false;
+                                        }
                                     }
+                                    Array.Copy(r, 9, outBuf, 0, ARG_BYTES);
+                                    return true;
                                 }
-                                Array.Copy(r, 9, outBuf, 0, ARG_BYTES);
-                                return true;
+                                if (status != 1 && status != 0) break;
                             }
-                            if (status != 1 && status != 0) break;
+                            Thread.Sleep(12);
                         }
-                        Thread.Sleep(12);
+                        if (!readOnly) break;
+                        if (matched && status != 1 && status != 0 && status != 4) break;
                     }
-                    if (!readOnly) break;
-                    if (matched && status != 1 && status != 0 && status != 4) break;
+                    return false;
                 }
-                return false;
+                finally
+                {
+                    CloseHandle(h);
+                }
             }
         }
 
@@ -580,6 +591,18 @@ namespace ViperConfig4
                    act && rf == flags && rdz == (byte)(deadzone & 0x3F) && rla == landA && rlb == landB;
         }
 
+        public static int FpsModeToHz(byte fpsMode)
+        {
+            switch (fpsMode)
+            {
+                case 1: return 2000;
+                case 2: return 4000;
+                case 3: return 8000;
+                case 4: return 16000;
+                default: return 0; // 自动跟随
+            }
+        }
+
         // 独立设置传感器内部帧率 (v1.07.00+): 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
         public bool ApplySensorFpsOverride(DeviceSnapshot snap, byte fpsMode, bool zh, out string detail)
         {
@@ -589,6 +612,17 @@ namespace ViperConfig4
             if (!IsPersistV7(snap.FirmwareVersion))
             {
                 detail = zh ? "需要刷入 v1.07.00+ 固件才支持独立调节传感器内部 FPS" : "v1.07.00+ firmware required for independent sensor FPS";
+                return false;
+            }
+            // 防呆硬约束：传感器内部 FPS 必须 >= 当前 USB 轮询率，绝不允许倒挂导致丢帧乱跳！
+            int curHz = snap.PollingRateHz > 0 ? snap.PollingRateHz : 1000;
+            int targetFps = FpsModeToHz(fpsMode);
+            if (targetFps > 0 && targetFps < curHz)
+            {
+                detail = string.Format(
+                    zh ? "防呆拦截：传感器帧率 ({0} FPS) 不能低于当前 USB 轮询率 ({1} Hz)，请先调低 USB 轮询率或选更高 FPS！"
+                       : "Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!",
+                    targetFps, curHz);
                 return false;
             }
             bool disRest = cur.Valid ? cur.DisableRest : true;
@@ -609,7 +643,6 @@ namespace ViperConfig4
             }
 
             // 通过切一次邻近轮询率再切回，触发 MCU 重新执行 Mode 分发（不重入互斥锁，安全零死锁）
-            int curHz = snap.PollingRateHz > 0 ? snap.PollingRateHz : 1000;
             int tmpHz = (curHz == 8000) ? 4000 : ((curHz == 4000) ? 2000 : ((curHz == 2000) ? 1000 : 2000));
             SetPollingRate(tmpHz);
             Thread.Sleep(180);
@@ -637,16 +670,16 @@ namespace ViperConfig4
             return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb) && !act;
         }
 
-        public bool RestoreStock8kSensorBaseline()
+        public bool RestoreStock8kSensorBaseline(int curPollingHz = 8000)
         {
-            // 若为 v1.06.00+，必须先清除板载 Flash 持久化标志，防止 EnsureClean8KLock 触发 Mode A 时 v1.07.00 再次关闭帧同步
+            // 若为 v1.06.00+，必须先清除板载 Flash 持久化标志，防止重训触发 Mode 时再次关闭帧同步
             bool dummyAct; byte a, b, c, d;
             if (ReadPersistentSensor(out dummyAct, out a, out b, out c, out d)) ClearPersistentSensor();
-            // 若当前处于异步态，自动软重训 40 拍 8K 锁相
+            // 若当前处于异步态，自动软重训锁相并保持用户当前轮询率（绝不强行改到 8K）
             bool dummyRetrained; string dummyNote;
-            EnsureClean8KLock(out dummyRetrained, out dummyNote);
+            EnsureClean8KLock(curPollingHz > 0 ? curPollingHz : 8000, out dummyRetrained, out dummyNote);
             bool ok = true;
-            ok &= SpiWriteVerified(24, 0x41, 0x11);   // 恢复 8K 锁相分频 0x11（不写 b24:40=00）
+            if (curPollingHz >= 8000) ok &= SpiWriteVerified(24, 0x41, 0x11);
             ok &= SpiModifyBits(0, 0x40, 0x80, 0x80); // DisableRest = ON
             ok &= SpiWriteVerified(0, 0x56, 0x00);    // AngleSnapping = OFF
             ok &= SpiModifyBits(5, 0x44, 0x40, 0x40); // CpiDownshift = ON
@@ -655,146 +688,138 @@ namespace ViperConfig4
             return ok;
         }
 
-        // 智能按需重训 8K 40 拍锁相：仅当检测到当前处于 ⑤ 异步态（b24:40==00 或 b24:46==00）时才触发 4K->8K 软重训
+        // 智能按需重训帧同步锁相：仅当检测到当前处于异步态时触发邻近档软重训，并严格恢复到用户当前轮询率
         public bool EnsureClean8KLock(out bool retrained, out string note)
+        {
+            return EnsureClean8KLock(8000, out retrained, out note);
+        }
+
+        public bool EnsureClean8KLock(int targetHz, out bool retrained, out string note)
         {
             retrained = false;
             note = "";
+            if (targetHz <= 0) targetHz = 8000;
             byte b40, b46;
             if (!SpiRead(24, 0x40, out b40) || !SpiRead(24, 0x46, out b46))
             {
                 note = "读取锁相状态失败";
                 return false;
             }
-            if (b40 == 0x41 && b46 == 0x80)
+            // 原厂反汇编实证：仅 Mode A (8K) 设置 b24:46=0x80；Mode B/C/D (4K/2K/1K) 正常锁相态为 b24:40=0x41, b24:46=0x00
+            bool alreadyLocked = (targetHz >= 8000) ? (b40 == 0x41 && b46 == 0x80) : (b40 == 0x41);
+            if (alreadyLocked)
             {
                 return true; // 锁相完好，绝不触碰轮询率也不写 b24:40=00
             }
 
-            // 检测到锁相已断开（刚从 ⑤ 切出）：通过 4000Hz -> 8000Hz 触发原厂 Mode B -> Mode A 40 拍锁相重训
+            // 检测到锁相已断开（刚从 ④ 自由异步切出）：通过邻近档 -> targetHz 触发原厂 Mode 重训
+            int tmpHz = (targetHz == 8000) ? 4000 : ((targetHz == 4000) ? 2000 : 4000);
             for (int attempt = 0; attempt < 2; attempt++)
             {
-                byte[] o;
-                MouseCmd(0, 0x40, new byte[] { 0, 2 }, 2, out o);
-                MouseCmd(0, 0x40, new byte[] { 1, 2 }, 2, out o);
+                SetPollingRate(tmpHz);
                 Thread.Sleep(180);
-                MouseCmd(0, 0x40, new byte[] { 0, 1 }, 2, out o);
-                MouseCmd(0, 0x40, new byte[] { 1, 1 }, 2, out o);
+                SetPollingRate(targetHz);
                 Thread.Sleep(240);
 
-                if (SpiRead(24, 0x40, out b40) && SpiRead(24, 0x46, out b46) && b40 == 0x41 && b46 == 0x80)
+                if (SpiRead(24, 0x40, out b40) && SpiRead(24, 0x46, out b46))
                 {
-                    retrained = true;
-                    note = "已自动校准锁相";
-                    return true;
+                    bool okNow = (targetHz >= 8000) ? (b40 == 0x41 && b46 == 0x80) : (b40 == 0x41);
+                    if (okNow)
+                    {
+                        retrained = true;
+                        note = "已自动校准锁相";
+                        return true;
+                    }
                 }
             }
 
             if (ActivePid == 0x00E5)
-                note = "USB 有线固件跳过 4K 重训，脱离 ⑤ 请拔插一次 USB 线（无线模式全自动免重启）";
+                note = "USB 有线固件跳过软重训，脱离异步模式请拔插一次 USB 线（无线模式全自动免重启）";
             else
-                note = "自动重训超时，请开关一次鼠标底部电源恢复 40 拍锁相";
+                note = "自动重训超时，请开关一次鼠标底部电源恢复锁相";
             return false;
         }
 
-        // 四档一键预设切换：0=①原厂8K(02/20), 1=②8K极脆(02/02), 2=③16K无损锁相(41=10+02/02), 3=④自由异步(关锁相+02/02)
-        public bool ApplyQuickPreset(int presetIdx, bool persistSupported, out string detail)
+        // 四档纯平滑+死区组合切换（与 USB 回报率、传感器 FPS、帧同步开关完全无关，绝不触碰频率与锁相！）
+        // 0 = ① V4P 原厂柔稳 (死区40 + 平滑32 + 静置降档开)
+        // 1 = ② V3P 经典均衡 (死区32 + 平滑2  + 静置降档关)
+        // 2 = ③ 零死区微平滑 (死区0  + 平滑2  + 静置降档关)
+        // 3 = ④ 零阻尼极限裸感 (死区0  + 平滑0  + 静置降档关)
+        public bool ApplyQuickPreset(int presetIdx, bool persistSupported, out string detail, int curPollingHz = 8000)
         {
             detail = "";
-            if (presetIdx < 0 || presetIdx > 3) { detail = "未知预设"; return false; }
+            if (presetIdx < 0 || presetIdx > 3) { detail = "未知组合"; return false; }
 
-            bool retrained = false;
-            string retrainNote = "";
-            if (presetIdx <= 2)
+            byte targetDz;
+            byte landA, landB;
+            bool downshift;
+            string desc;
+            switch (presetIdx)
             {
-                // 若启用了持久化且当前为异步，必须先清掉 frameSyncOff (bit4)，否则 Mode A 退出钩子会再次关掉锁相
-                if (persistSupported)
-                {
-                    bool pAct; byte pf, pdz, pla, plb;
-                    if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb) && pAct && (pf & 0x10) != 0)
-                        WritePersistentSensor((pf & 1) != 0, (pf & 2) != 0, (pf & 4) != 0, pdz, pla, plb, false, false);
-                }
-                if (!EnsureClean8KLock(out retrained, out retrainNote))
-                {
-                    detail = retrainNote;
-                    return false;
-                }
+                case 0:
+                    targetDz = 0x28; landA = 0x02; landB = 0x20; downshift = true;
+                    desc = "已切至 ① V4P 原厂柔稳组合（死区 40 · 平滑 32 · 不改回报率与帧率）";
+                    break;
+                case 1:
+                    targetDz = 0x20; landA = 0x02; landB = 0x02; downshift = false;
+                    desc = "已切至 ② V3P 经典均衡组合（死区 32 · 平滑 2 · 已存入板载）";
+                    break;
+                case 2:
+                    targetDz = 0x00; landA = 0x02; landB = 0x02; downshift = false;
+                    desc = "已切至 ③ 零死区微平滑组合（死区 0 · 平滑 2 · 已存入板载）";
+                    break;
+                default:
+                    targetDz = 0x00; landA = 0x00; landB = 0x00; downshift = false;
+                    desc = "已切至 ④ 零阻尼极限裸感组合（死区 0 · 平滑 0 · 已存入板载）";
+                    break;
             }
 
             bool ok = true;
-            if (presetIdx == 0)
+            if (persistSupported)
             {
-                // ① 原厂 8K 基线（同步清除板载持久化槽）
-                if (persistSupported) ClearPersistentSensor();
-                ok &= SpiWriteVerified(24, 0x41, 0x11);
+                // 完整保留用户当前的直线修正、16K、帧同步开关和独立传感器 FPS 状态，仅更新死区/落地平滑/静置降档！
+                bool pAct; byte pf, pdz, pla, plb, pfps;
+                bool keepAngle = false, keepOc16k = false, keepFsOff = false;
+                byte keepFps = 0;
+                if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb, out pfps) && pAct)
+                {
+                    keepAngle = (pf & 0x02) != 0;
+                    keepOc16k = (pf & 0x08) != 0;
+                    keepFsOff = (pf & 0x10) != 0;
+                    keepFps   = pfps;
+                }
+                if (presetIdx == 0 && !keepAngle && !keepOc16k && !keepFsOff && keepFps == 0)
+                {
+                    // 所有附加项均为原厂默认时，直接清空持久化槽还原纯原厂状态并同步当前寄存器
+                    ok &= ClearPersistentSensor();
+                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
+                    ok &= SpiWriteVerified(0, 0x56, 0x00);
+                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x40);
+                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x28);
+                    ok &= WriteLandingSmoothing(0x02, 0x20);
+                }
+                else
+                {
+                    ok &= WritePersistentSensor(true, keepAngle, downshift, targetDz, landA, landB, keepOc16k, keepFsOff, keepFps);
+                }
+            }
+            else
+            {
                 ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
-                ok &= SpiWriteVerified(0, 0x56, 0x00);
-                ok &= SpiModifyBits(5, 0x44, 0x40, 0x40);
-                ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x28);
-                ok &= WriteLandingSmoothing(0x02, 0x20);
-                detail = (retrained ? retrainNote + "，" : "") + "已切至 ① 原厂默认手感";
+                ok &= SpiModifyBits(5, 0x44, 0x40, downshift ? (byte)0x40 : (byte)0x00);
+                ok &= SpiModifyBits(6, 0x6B, 0x3F, targetDz);
+                ok &= WriteLandingSmoothing(landA, landB);
             }
-            else if (presetIdx == 1)
-            {
-                // ② 8K V3P 手感（死区 0x20=32，平滑 02/02，写入板载掉电持久）
-                ok &= SpiWriteVerified(24, 0x41, 0x11);
-                if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x20, 0x02, 0x02);
-                else
-                {
-                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
-                    ok &= SpiWriteVerified(0, 0x56, 0x00);
-                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
-                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x20);
-                    ok &= WriteLandingSmoothing(0x02, 0x02);
-                }
-                detail = (retrained ? retrainNote + "，" : "") + "已切至 ② 8K V3P 手感（死区 32 · 平滑 2 · 已存入板载）";
-            }
-            else if (presetIdx == 2)
-            {
-                // ③ 16K 无损锁相 · 极脆版（绝不写 b24:40=00，保留 40 拍锁相前提下单字节写 b24:41=0x10）
-                if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02, true, false);
-                else
-                {
-                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
-                    ok &= SpiWriteVerified(0, 0x56, 0x00);
-                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
-                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
-                    ok &= WriteLandingSmoothing(0x02, 0x02);
-                }
-                ok &= SpiWriteVerified(24, 0x41, 0x10);
-                detail = (retrained ? retrainNote + "，" : "") + "已切至 ③ 16K 高频跟手模式（v1.07.00+ 重启保持）";
-            }
-            else if (presetIdx == 3)
-            {
-                // ④ 自由异步 · 极脆版（关锁相 + b6:53=01 + 02/02；无线切回 ①~③ 自动软重训免重启）
-                if (persistSupported)
-                    ok &= WritePersistentSensor(true, false, false, 0x00, 0x02, 0x02, false, true);
-                else
-                {
-                    ok &= SpiModifyBits(0, 0x40, 0x80, 0x80);
-                    ok &= SpiWriteVerified(0, 0x56, 0x00);
-                    ok &= SpiModifyBits(5, 0x44, 0x40, 0x00);
-                    ok &= SpiModifyBits(6, 0x6B, 0x3F, 0x00);
-                    ok &= WriteLandingSmoothing(0x02, 0x02);
-                }
-                ok &= SpiWriteVerified(24, 0x40, 0x00);
-                ok &= SpiWriteVerified(24, 0x41, 0x11);
-                ok &= SpiWriteVerified(24, 0x46, 0x00);
-                ok &= SpiWrite(7, 0x40, 0x41);
-                ok &= SpiWriteVerified(6, 0x53, 0x01);
-                ok &= SpiWrite(7, 0x40, 0x40);
-                detail = "已切至 ④ 自由高响应模式（v1.07.00+ 重启保持，切回自动校准）";
-            }
+            detail = ok ? desc : "写入失败：当前设备未响应或已拔插切换连接，请等待自动刷新或点击右上角「刷新」";
             return ok;
         }
 
         // 独立切换帧同步与 16K 高频锁相（保持当前死区/落地平滑/其他开关不变，并写入板载 Flash）
-        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail)
+        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000)
         {
             detail = "";
             if (!frameSyncOn) oc16k = false;
+            int effectiveHz = oc16k ? 8000 : (curPollingHz > 0 ? curPollingHz : 8000);
             bool ok = true;
             bool disRest = cur.Valid ? cur.DisableRest : true;
             bool angSnap = cur.Valid && cur.AngleSnapping == 1;
@@ -805,16 +830,17 @@ namespace ViperConfig4
 
             if (frameSyncOn)
             {
-                // 先把 frameSyncOff 清零落盘，再软重训 40 拍锁相
+                // 先把 frameSyncOff 清零落盘，再按当前轮询率软重训锁相
                 if (cur.PersistSupported)
                     ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false, cur.PersistFpsOverride);
                 bool retrained; string note;
-                if (!EnsureClean8KLock(out retrained, out note))
+                if (!EnsureClean8KLock(effectiveHz, out retrained, out note))
                 {
                     detail = note;
                     return false;
                 }
-                ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
+                if (effectiveHz >= 8000)
+                    ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
                 string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
                                    : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
                 if (oc16k)
@@ -909,20 +935,21 @@ namespace ViperConfig4
                 bool sensDiff = cs.DisableRest != ts.DisableRest || cs.AngleSnapping != ts.AngleSnapping ||
                                 cs.CpiDownshift != ts.CpiDownshift || cs.DeadzoneRaw != ts.DeadzoneRaw ||
                                 cs.Reg12_4D != ts.Reg12_4D || cs.Reg24_54 != ts.Reg24_54 ||
-                                cs.PersistActive != ts.PersistActive || syncDiff;
+                                cs.PersistActive != ts.PersistActive || cs.PersistFpsOverride != ts.PersistFpsOverride || syncDiff;
                 if (sensDiff)
                 {
                     bool ok = true;
-                    // 若目标为锁相态而当前为异步态，先清除 Flash 里的 frameSyncOff 再自动软重训 40 拍锁相
-                    if (ts.Reg24_40 == 0x41 && ts.Reg24_46 == 0x80 && (cs.Reg24_40 != 0x41 || cs.Reg24_46 != 0x80))
+                    // 若目标为锁相态而当前为异步态，先清除 Flash 里的 frameSyncOff 再按目标轮询率软重训锁相
+                    int tgtHz = target.PollingRateHz > 0 ? target.PollingRateHz : (cur.PollingRateHz > 0 ? cur.PollingRateHz : 8000);
+                    if (ts.Reg24_40 == 0x41 && cs.Reg24_40 != 0x41)
                     {
                         if (cs.PersistSupported && cs.PersistFrameSyncOff)
                         {
                             WritePersistentSensor(cs.DisableRest, cs.AngleSnapping == 1, cs.CpiDownshift,
-                                (byte)cs.DeadzoneRaw, cs.Reg12_4D, cs.Reg24_54, false, false);
+                                (byte)cs.DeadzoneRaw, cs.Reg12_4D, cs.Reg24_54, false, false, ts.PersistFpsOverride);
                         }
                         bool dummyRet; string dummyNote;
-                        ok &= EnsureClean8KLock(out dummyRet, out dummyNote);
+                        ok &= EnsureClean8KLock(tgtHz, out dummyRet, out dummyNote);
                     }
                     if (cs.PersistSupported)
                     {
@@ -933,7 +960,7 @@ namespace ViperConfig4
                         else
                         {
                             ok &= WritePersistentSensor(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
-                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.Is16KActive, !ts.FrameSyncEnabled);
+                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.Is16KActive, !ts.FrameSyncEnabled, ts.PersistFpsOverride);
                         }
                     }
                     if (!cs.PersistSupported || !ts.PersistActive)
@@ -1002,12 +1029,14 @@ namespace ViperConfig4
             if (MouseCmd(7, 0x80, new byte[2], 2, out o)) snap.BatteryPercent = (o[1] * 100 + 127) / 255;
             if (MouseCmd(7, 0x84, new byte[2], 2, out o)) snap.Charging = o[1] != 0 ? 1 : 0;
 
-            // 轮询率
-            if (MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o))
-            {
-                int hz = CodeToHz(o[1]);
-                if (hz > 0) snap.PollingRateHz = hz;
-            }
+            // 轮询率（同时读取持久态 selector=1 与运行态 selector=0，发现半同步立即记入诊断日志）
+            int profHz = 0, liveHz = 0;
+            if (MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o)) profHz = CodeToHz(o[1]);
+            if (MouseCmd(0, 0xC0, new byte[] { 0, 0 }, 2, out o)) liveHz = CodeToHz(o[1]);
+            if (profHz > 0 && liveHz > 0 && profHz != liveHz)
+                ErrorReporter.Log("WARN", string.Format("Polling rate mismatch: live={0}Hz, profile={1}Hz (PID=0x{2:X4})", liveHz, profHz, ActivePid));
+            if (liveHz > 0) snap.PollingRateHz = liveHz;
+            else if (profHz > 0) snap.PollingRateHz = profHz;
 
             // DPI 档位
             byte[] dpiReq = new byte[80]; dpiReq[0] = 1;
@@ -1098,50 +1127,125 @@ namespace ViperConfig4
                 snap.ButtonsValid = mapOk;
             }
 
-            // Livehook 探测与全套传感器遥测
-            byte pidByte;
-            if (SpiRead(0, 0x00, out pidByte))
+            // Livehook 探测：优先通过 op=4 读取 MCU RAM 中的板载持久化槽（0 次 SPI 唤醒/休眠，绝对零传感器手感干扰！）
+            // 仅在老版 v1.05（不支持 op=4）时才回退走 SpiRead；开发者可在「高级/寄存器」面板按需手动读取实时 SPI 寄存器。
+            bool pAct; byte pf, pdz, pla, plb, pfps;
+            if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb, out pfps))
             {
                 snap.HookActive = true;
                 var t = snap.Sensor;
-                t.ProductId = pidByte;
-                bool ok = true;
-                ok &= SpiRead(0, 0x07, out t.Reg0_07);
-                ok &= SpiRead(0, 0x0F, out t.Reg0_0F);
-                ok &= SpiRead(0, 0x10, out t.Reg0_10);
-                ok &= SpiRead(0, 0x40, out t.Reg0_40);
-                ok &= SpiRead(0, 0x56, out t.Reg0_56);
-                ok &= SpiRead(5, 0x44, out t.Reg5_44);
-                ok &= SpiRead(6, 0x53, out t.Reg6_53);
-                ok &= SpiRead(6, 0x57, out t.Reg6_57);
-                ok &= SpiRead(6, 0x6B, out t.Reg6_6B);
-                ok &= SpiRead(7, 0x42, out t.Reg7_42);
-                ok &= SpiRead(7, 0x51, out t.Reg7_51);
-                ok &= SpiRead(7, 0x53, out t.Reg7_53);
-                ok &= SpiRead(7, 0x7C, out t.Reg7_7C);
-                ok &= SpiRead(7, 0x7D, out t.Reg7_7D);
-                ok &= SpiRead(12, 0x4D, out t.Reg12_4D);
-                ok &= SpiRead(12, 0x6B, out t.Reg12_6B);
-                ok &= SpiRead(24, 0x40, out t.Reg24_40);
-                ok &= SpiRead(24, 0x41, out t.Reg24_41);
-                ok &= SpiRead(24, 0x44, out t.Reg24_44);
-                ok &= SpiRead(24, 0x46, out t.Reg24_46);
-                ok &= SpiRead(24, 0x54, out t.Reg24_54);
-                t.Valid = ok;
-                // 探测 v1.06.00+ 板载 Flash 持久化能力 (op=4)
-                bool pAct; byte pf, pdz, pla, plb, pfps;
-                if (ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb, out pfps))
+                t.Valid = true;
+                t.LiveSpiRead = false;
+                t.ProductId = 0x5A;
+                t.PersistSupported = true;
+                t.PersistActive = pAct;
+                t.PersistFlags = pf;
+                t.PersistDeadzone = pdz;
+                t.PersistLandA = pla;
+                t.PersistLandB = plb;
+                t.PersistFpsOverride = pfps;
+                PopulateTelemetryFromPersist(t, snap.PollingRateHz);
+            }
+            else
+            {
+                byte pidByte;
+                if (SpiRead(0, 0x00, out pidByte))
                 {
-                    t.PersistSupported = true;
-                    t.PersistActive = pAct;
-                    t.PersistFlags = pf;
-                    t.PersistDeadzone = pdz;
-                    t.PersistLandA = pla;
-                    t.PersistLandB = plb;
-                    t.PersistFpsOverride = pfps;
+                    snap.HookActive = true;
+                    snap.Sensor.ProductId = pidByte;
+                    ReadLiveSensorRegisters(snap.Sensor);
                 }
             }
             return snap;
+        }
+
+        // 从板载 RAM 持久化槽 + 当前轮询率无侵入推导 SensorTelemetry（零 SPI 访问，不触发 WAKE/SLEEP）
+        static void PopulateTelemetryFromPersist(SensorTelemetry t, int pollingHz)
+        {
+            if (t.PersistActive)
+            {
+                t.Reg0_40 = (byte)(((t.PersistFlags & 1) != 0 ? 0x80 : 0x00) | 0x03);
+                t.Reg0_56 = (byte)((t.PersistFlags & 2) != 0 ? 0x0D : 0x00);
+                t.Reg5_44 = (byte)((t.PersistFlags & 4) != 0 ? 0x44 : 0x04);
+                t.Reg6_6B = (byte)(t.PersistDeadzone & 0x3F);
+                t.Reg12_4D = t.PersistLandA;
+                t.Reg24_54 = t.PersistLandB;
+            }
+            else
+            {
+                // 纯原厂默认基线
+                t.Reg0_40 = 0x83;
+                t.Reg0_56 = 0x00;
+                t.Reg5_44 = 0x44;
+                t.Reg6_6B = 0x28;
+                t.Reg12_4D = 0x02;
+                t.Reg24_54 = 0x20;
+            }
+
+            // 推导当前传感器内部帧率模式（严格匹配固件防呆：传感器 FPS 永远 >= USB 轮询率，不降频）
+            int baseFps = (pollingHz >= 8000) ? 8000 : ((pollingHz >= 4000) ? 4000 : 2000);
+            int effFps = baseFps;
+            if (t.PersistActive)
+            {
+                int ovFps = FpsModeToHz(t.PersistFpsOverride);
+                if (ovFps > effFps) effFps = ovFps;
+            }
+
+            if (t.PersistActive && (t.PersistFlags & 0x10) != 0 && effFps >= 8000)
+            {
+                // 自由异步（仅在 8K Mode A 下生效，不干扰 4K/2K/1K！）
+                t.Reg24_40 = 0x00; t.Reg24_41 = 0x11; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
+            }
+            else if (t.PersistActive && (t.PersistFlags & 0x08) != 0 && effFps >= 8000)
+            {
+                // 16K 锁相
+                t.Reg24_40 = 0x41; t.Reg24_41 = 0x10; t.Reg24_46 = 0x80; t.Reg6_53 = 0x02; t.Reg6_57 = 0x64;
+            }
+            else if (effFps >= 8000)
+            {
+                t.Reg24_40 = 0x41; t.Reg24_41 = 0x11; t.Reg24_46 = 0x80; t.Reg6_53 = 0x02; t.Reg6_57 = 0x64;
+            }
+            else if (effFps >= 4000)
+            {
+                t.Reg24_40 = 0x41; t.Reg24_41 = 0x12; t.Reg24_46 = 0x00; t.Reg6_53 = 0x02; t.Reg6_57 = 0x32;
+            }
+            else
+            {
+                t.Reg24_40 = 0x41; t.Reg24_41 = (byte)(pollingHz == 2000 ? 0x13 : 0x14);
+                t.Reg24_46 = 0x00; t.Reg6_53 = 0x02; t.Reg6_57 = 0x19;
+            }
+        }
+
+        // 按需执行底层 21 项实时 SPI 寄存器读取（仅在老固件或开发者面板手动点击时调用）
+        public bool ReadLiveSensorRegisters(SensorTelemetry t)
+        {
+            if (t == null) return false;
+            bool ok = true;
+            ok &= SpiRead(0, 0x00, out t.ProductId);
+            ok &= SpiRead(0, 0x07, out t.Reg0_07);
+            ok &= SpiRead(0, 0x0F, out t.Reg0_0F);
+            ok &= SpiRead(0, 0x10, out t.Reg0_10);
+            ok &= SpiRead(0, 0x40, out t.Reg0_40);
+            ok &= SpiRead(0, 0x56, out t.Reg0_56);
+            ok &= SpiRead(5, 0x44, out t.Reg5_44);
+            ok &= SpiRead(6, 0x53, out t.Reg6_53);
+            ok &= SpiRead(6, 0x57, out t.Reg6_57);
+            ok &= SpiRead(6, 0x6B, out t.Reg6_6B);
+            ok &= SpiRead(7, 0x42, out t.Reg7_42);
+            ok &= SpiRead(7, 0x51, out t.Reg7_51);
+            ok &= SpiRead(7, 0x53, out t.Reg7_53);
+            ok &= SpiRead(7, 0x7C, out t.Reg7_7C);
+            ok &= SpiRead(7, 0x7D, out t.Reg7_7D);
+            ok &= SpiRead(12, 0x4D, out t.Reg12_4D);
+            ok &= SpiRead(12, 0x6B, out t.Reg12_6B);
+            ok &= SpiRead(24, 0x40, out t.Reg24_40);
+            ok &= SpiRead(24, 0x41, out t.Reg24_41);
+            ok &= SpiRead(24, 0x44, out t.Reg24_44);
+            ok &= SpiRead(24, 0x46, out t.Reg24_46);
+            ok &= SpiRead(24, 0x54, out t.Reg24_54);
+            t.Valid = ok;
+            t.LiveSpiRead = ok;
+            return ok;
         }
 
         // === 原生写入 API（全部读回验证） ===
@@ -1150,11 +1254,45 @@ namespace ViperConfig4
             byte code = HzToCode(hz);
             if (code == 0) return false;
             byte[] o;
-            // 同时写运行态与持久态（selector 0 和 1）
-            MouseCmd(0, 0x40, new byte[] { 0, code }, 2, out o);
-            if (!MouseCmd(0, 0x40, new byte[] { 1, code }, 2, out o)) return false;
-            Thread.Sleep(200);
-            return MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o) && o[1] == code;
+            int st;
+            ErrorReporter.Log("INFO", string.Format("SetPollingRate({0} Hz, code={1}, PID=0x{2:X4})", hz, code, ActivePid));
+
+            // 必须先发 selector=1（持久+运行态同步）；先发 selector=0 会导致固件 0x08053fb0
+            // 判定 curLive==target 而跳过 Flash 落盘，造成读回 Profile1 永远是旧值！
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 1, code }, 2, out o, out st);
+
+            byte pCode = 0, lCode = 0;
+            if (WaitPollingRate(code, 6, 150, out pCode, out lCode))
+                return true;
+
+            // 自动脱困：若运行态已被旧版 bug 设为 code 但持久态仍是旧值，先短暂切一次邻近档打破相等再写 selector=1
+            byte bump = (byte)(code == 4 ? 2 : 4); // 2000Hz 或 4000Hz
+            ErrorReporter.Log("WARN", string.Format("SetPollingRate retry via bump={0} (live={1}, profile={2}, target={3})", bump, lCode, pCode, code));
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 0, bump }, 2, out o, out st);
+            Thread.Sleep(220);
+            Exchange(MOUSE_TX, 0, 0x40, new byte[] { 1, code }, 2, out o, out st);
+
+            if (WaitPollingRate(code, 8, 160, out pCode, out lCode))
+                return true;
+
+            ErrorReporter.Log("ERR", string.Format("SetPollingRate FAILED target={0} (live={1}, profile={2}, lastSt={3}, PID=0x{4:X4})", code, lCode, pCode, st, ActivePid));
+            return false;
+        }
+
+        bool WaitPollingRate(byte targetCode, int maxTries, int delayMs, out byte profileCode, out byte liveCode)
+        {
+            profileCode = 0;
+            liveCode = 0;
+            byte[] o;
+            for (int i = 0; i < maxTries; i++)
+            {
+                Thread.Sleep(delayMs);
+                if (MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o)) profileCode = o[1];
+                if (MouseCmd(0, 0xC0, new byte[] { 0, 0 }, 2, out o)) liveCode = o[1];
+                if (profileCode == targetCode && (liveCode == targetCode || liveCode == 0))
+                    return true;
+            }
+            return false;
         }
 
         public bool SetDpiStages(List<DpiStage> stages, int activeStage)

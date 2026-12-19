@@ -29,7 +29,7 @@ namespace ViperConfig4
     static class Program
     {
         public const string ProductName = "ViperV4ProOpenConfig";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
@@ -101,9 +101,10 @@ namespace ViperConfig4
                     if (c == 0 || ViperTransport.CodeToHz(c) != hz) throw new Exception("Rate codec fail: " + hz);
                 }
 
-                // 2. 测试 50-step DPI 规范化与 50K 上限
-                if (ViperTransport.NormalizeDpi(1624) != 1600) throw new Exception("DPI step rounding fail");
-                if (ViperTransport.NormalizeDpi(1626) != 1650) throw new Exception("DPI step rounding up fail");
+                // 2. 测试 1-DPI 步进精准保留、50-step 可选取整与 50K 上下限
+                if (ViperTransport.NormalizeDpi(1624) != 1624) throw new Exception("1-DPI step precision fail");
+                if (ViperTransport.NormalizeDpi(1624, 50) != 1600) throw new Exception("50-DPI step rounding fail");
+                if (ViperTransport.NormalizeDpi(1626, 50) != 1650) throw new Exception("50-DPI step rounding up fail");
                 if (ViperTransport.NormalizeDpi(60000) != 50000) throw new Exception("DPI max clamp fail");
                 if (ViperTransport.NormalizeDpi(50) != 100) throw new Exception("DPI min clamp fail");
 
@@ -122,11 +123,11 @@ namespace ViperConfig4
                 };
                 s.DongleLeds[0] = 1; s.DongleLeds[1] = 2; s.DongleLeds[2] = 3;
                 s.Stages.Add(new DpiStage { Index = 1, X = 800, Y = 800 });
-                s.Stages.Add(new DpiStage { Index = 2, X = 1600, Y = 1650 });
+                s.Stages.Add(new DpiStage { Index = 2, X = 1601, Y = 1624 });
                 for (int i = 0; i < 250; i++) s.CustomCurve[i] = 1.0f + (i / 250.0f) * 0.5f;
                 string txt = ViperTransport.SerializeProfile(s);
                 var s2 = ViperTransport.ParseProfile(txt);
-                if (s2.PollingRateHz != 8000 || s2.Stages.Count != 2 || s2.Stages[1].Y != 1650 ||
+                if (s2.PollingRateHz != 8000 || s2.Stages.Count != 2 || s2.Stages[1].X != 1601 || s2.Stages[1].Y != 1624 ||
                     s2.RotationAngle != -6 || !s2.CustomCurveValid || Math.Abs(s2.CustomCurve[249] - s.CustomCurve[249]) > 0.01f)
                     throw new Exception("Profile roundtrip mismatch");
 
@@ -150,7 +151,18 @@ namespace ViperConfig4
                 }
                 finally { try { System.IO.File.Delete(tmpMf); } catch { } }
 
-                // 7. 测试 UI 窗体构建（离线，不访问 HID）
+                // 7. 离线检查雷云 XML 宏转换，不启用宏引擎。
+                int skipped;
+                var macros = MacroEngine.ParseAuto("<Macro><Name>Test</Name><MacroEvents>" +
+                    "<MacroEvent><KeyEvent><Makecode>30</Makecode><State>0</State></KeyEvent><Delay>0.05</Delay></MacroEvent>" +
+                    "<MacroEvent><KeyEvent><Makecode>30</Makecode><State>1</State></KeyEvent></MacroEvent>" +
+                    "<MacroEvent><MouseMovement /></MacroEvent></MacroEvents></Macro>", "test", out skipped);
+                if (macros.Count != 1 || skipped != 1 || macros[0].Steps.Count != 3 ||
+                    macros[0].Steps[0].Kind != MacroStepKind.KeyDown || macros[0].Steps[0].VkCode != 0x41 ||
+                    macros[0].Steps[1].DelayMs != 50 || macros[0].Steps[2].Kind != MacroStepKind.KeyUp)
+                    throw new Exception("Synapse macro import mismatch");
+
+                // 8. 测试 UI 窗体构建（离线，不访问 HID）
                 using (var f = new MainForm(true, zh))
                 {
                     f.CreateControl();

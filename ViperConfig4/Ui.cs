@@ -442,6 +442,7 @@ namespace ViperConfig4
         readonly NumericUpDown _input;
         public event EventHandler ValueChanged;
         public decimal Value { get { return _input.Value; } set { _input.Value = value; } }
+        public decimal Increment { get { return _input.Increment; } set { _input.Increment = value; } }
         public bool Hexadecimal { get { return _input.Hexadecimal; } set { _input.Hexadecimal = value; } }
 
         readonly bool _plain;
@@ -503,7 +504,31 @@ namespace ViperConfig4
                 if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
             }
         }
-        public void SetValueImmediate(int v) { _value = Math.Min(Maximum, Math.Max(Minimum, v)); Invalidate(); }
+        Timer _animation;
+        int _startX, _started;
+        public void SetValueImmediate(int v) { SetValue(v, false); }
+        public void SetValue(int v, bool animate)
+        {
+            int target = Math.Min(Maximum, Math.Max(Minimum, v));
+            if (_animation != null) _animation.Stop();
+            if (animate && target != _value && Visible)
+            {
+                if (_animation == null)
+                {
+                    _animation = new Timer { Interval = 16 };
+                    _animation.Tick += (s,e) => {
+                        if (Environment.TickCount - _started >= 160) _animation.Stop();
+                        Invalidate();
+                    };
+                    Disposed += (s,e) => _animation.Dispose();
+                }
+                _startX = X(_value);
+                _started = Environment.TickCount;
+                _animation.Start();
+            }
+            _value = target;
+            Invalidate();
+        }
         public SmoothSlider()
         {
             DoubleBuffered = true;
@@ -565,6 +590,11 @@ namespace ViperConfig4
         {
             var g = e.Graphics;
             int y = TrackY, x = X(Math.Max(Minimum, _value)), origin = Signed ? X(0) : 12;
+            if (_animation != null && _animation.Enabled)
+            {
+                double remaining = Math.Max(0, 1 - (Environment.TickCount - _started) / 160.0);
+                x += (int)Math.Round((_startX - x) * remaining * remaining * remaining);
+            }
             Color ink = Enabled ? Ui.Green : Ui.Gray(100);
             Color rail = Enabled ? Color.FromArgb(43,82,37) : Ui.Line;
             int thickness = Format == null ? 5 : 7;

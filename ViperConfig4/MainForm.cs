@@ -21,6 +21,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
@@ -86,7 +87,9 @@ namespace ViperConfig4
         int _currentTab = 0;
         bool _loadingUi = false;
         bool _readingDevice;
-        Task<DeviceSnapshot> _pendingRead;
+        Task _pendingRead;
+        System.Windows.Forms.Timer _hotplugTimer;
+        bool _checkingHotplug;
 
         // 顶栏与底栏控件
         UiCombo _cmbDevices;
@@ -146,7 +149,7 @@ namespace ViperConfig4
         Button _btnRestoreSensor;
         UiNumber _numDbgBank, _numDbgReg, _numDbgVal;
         CheckBox _chkDbgUnlockWrite;
-        Button _btnDbgRead, _btnDbgWrite;
+        Button _btnDbgRead, _btnDbgWrite, _btnLiveSpi;
         Label _lblDbgOut;
 
         // Page 3: 8K 帧率实测与按键
@@ -172,6 +175,8 @@ namespace ViperConfig4
 
         // Raw Input Win32 Interop
         const int WM_INPUT = 0x00FF;
+        const int WM_DEVICECHANGE = 0x0219;
+        const int DBT_DEVNODES_CHANGED = 0x0007, DBT_DEVICEARRIVAL = 0x8000, DBT_DEVICEREMOVECOMPLETE = 0x8004;
         const int RID_INPUT = 0x10000003;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -211,6 +216,11 @@ namespace ViperConfig4
 
             _rawUiTimer = new System.Windows.Forms.Timer { Interval = 120 };
             _rawUiTimer.Tick += (s, e) => RefreshTimingUi();
+            if (!_previewMode)
+            {
+                _hotplugTimer = new System.Windows.Forms.Timer { Interval = 500 };
+                _hotplugTimer.Tick += CheckHotplug;
+            }
             Deactivate += (s,e) => SetSampling(false);
 
             // Prepare the first frame before native controls become visible.
@@ -519,7 +529,27 @@ namespace ViperConfig4
             else if (color == C_WARN) ErrorReporter.Log("WARN", msg);
         }
 
-        enum DeviceRead { Current, Reconnect, Discover }
+        enum DeviceRead { Current, Reconnect, Discover, LiveRegisters }
+
+        async void CheckHotplug(object sender, EventArgs e)
+        {
+            _hotplugTimer.Stop();
+            if (_readingDevice || _checkingHotplug || !Enabled) { _hotplugTimer.Start(); return; }
+            _checkingHotplug = true;
+            try
+            {
+                // Compare only Viper interfaces before interrupting the current page.
+                var devices = await Task.Run(() => ViperTransport.Discover());
+                if (IsDisposed || Disposing || _hotplugTimer == null || _hotplugTimer.Enabled) return;
+                if (_readingDevice || !Enabled) { _hotplugTimer.Start(); return; }
+                if (devices.Count == _cmbDevices.Items.Count &&
+                    _cmbDevices.Items.Cast<DeviceEntry>().All(old => devices.Exists(d =>
+                        string.Equals(d.Path, old.Path, StringComparison.OrdinalIgnoreCase)))) return;
+                await ReadSnapshotAndBindAsync(DeviceRead.Discover, discovered: devices);
+            }
+            catch (Exception ex) { ErrorReporter.Log("WARN", "USB hotplug: " + ex.Message); }
+            finally { _checkingHotplug = false; }
+        }
 
         async void RefreshDevices()
         {
@@ -531,7 +561,8 @@ namespace ViperConfig4
             await ReadSnapshotAndBindAsync(DeviceRead.Reconnect);
         }
 
-        async Task<bool> ReadSnapshotAndBindAsync(DeviceRead source = DeviceRead.Current, bool captureBackdrop = true)
+        async Task<bool> ReadSnapshotAndBindAsync(DeviceRead source = DeviceRead.Current, bool captureBackdrop = true,
+            List<DeviceEntry> discovered = null)
         {
             if (_readingDevice || IsDisposed) return false;
             var device = _cmbDevices.SelectedItem as DeviceEntry;
@@ -559,9 +590,23 @@ namespace ViperConfig4
                         return true;
                     }
 
+                    if (source == DeviceRead.LiveRegisters)
+                    {
+                        // A probe updates telemetry only, not pending edits on the other pages.
+                        var live = _snap.Sensor.Clone();
+                        var probe = Task.Run(() => _transport.ReadLiveSensorRegisters(live));
+                        _pendingRead = probe;
+                        bool ok = await probe;
+                        if (IsDisposed) return false;
+                        if (ok) ShowSensorRegisters(live);
+                        SetStatus(ok ? L("已读取实时 SPI 寄存器", "Live SPI registers read.") :
+                            L("读取实时 SPI 失败", "Could not read live SPI registers."), ok ? C_ACCENT : C_ERR);
+                        return ok;
+                    }
+
                     if (source == DeviceRead.Discover)
                     {
-                        var devices = await Task.Run(() => ViperTransport.Discover());
+                        var devices = discovered ?? await Task.Run(() => ViperTransport.Discover());
                         if (IsDisposed) return false;
                         _loadingUi = true;
                         try
@@ -576,11 +621,13 @@ namespace ViperConfig4
                         device = devices[0];
                     }
 
-                    _pendingRead = Task.Run(() => {
+                    if (source != DeviceRead.Current) _chkDbgUnlockWrite.Checked = false;
+                    var read = Task.Run(() => {
                         if (source != DeviceRead.Current && !_transport.Open(device)) return null;
                         return _transport.ReadFullSnapshot();
                     });
-                    var snapshot = await _pendingRead;
+                    _pendingRead = read;
+                    var snapshot = await read;
                     if (IsDisposed) return false;
                     if (snapshot == null)
                         return DeviceReadFailed(L("无法打开设备 HID 接口", "Could not open the HID interface."), C_ERR);
@@ -615,7 +662,10 @@ namespace ViperConfig4
 
         bool DeviceReadFailed(string message, Color color)
         {
+            _transport.Close();
+            _chkDbgUnlockWrite.Checked = false;
             _snap = new DeviceSnapshot();
+            BindSnapshotToUi();
             UpdateBadges();
             SetStatus(message, color);
             return false;
@@ -625,7 +675,7 @@ namespace ViperConfig4
         {
             _snap = new DeviceSnapshot
             {
-                Connected = true, Pid = 0x00E5, FirmwareVersion = "1.07.00", HookActive = true,
+                Connected = true, Pid = 0x00E5, FirmwareVersion = "1.09.00", HookActive = true,
                 BatteryPercent = 100, Charging = 1, PollingRateHz = 8000, ActiveStage = 2,
                 LodAsymmetric = true, LodLift = 11, LodLand = 3, SleepSeconds = 300, LowBatteryPercent = 30,
                 DynEnabled = false, DynMode = 3, DynThreshold = 0, RotationAngle = 0, CustomCurveValid = true,
@@ -647,7 +697,7 @@ namespace ViperConfig4
                 Reg6_53 = 0x02, Reg6_57 = 0x64, Reg6_6B = 0x00, Reg7_42 = 0x32, Reg7_51 = 0x1C, Reg7_53 = 0x00,
                 Reg7_7C = 0x02, Reg7_7D = 0x02, Reg12_4D = 0x02, Reg12_6B = 0x2F,
                 Reg24_40 = 0x41, Reg24_41 = 0x11, Reg24_44 = 0x0A, Reg24_46 = 0x80, Reg24_54 = 0x02,
-                PersistSupported = true, PersistActive = true
+                PersistSupported = true, PersistActive = true, PersistFlags = 1, PersistLandA = 2, PersistLandB = 2
             };
             _cmbDevices.Items.Clear();
             _cmbDevices.Items.Add("RAZER VIPER V4 PRO");
@@ -713,6 +763,7 @@ namespace ViperConfig4
                     _dpiX[i].Value = Math.Max(100, Math.Min(50000, _snap.Stages[i].X));
                     _dpiY[i].Value = Math.Max(100, Math.Min(50000, _snap.Stages[i].Y));
                     if (_snap.Stages[i].X != _snap.Stages[i].Y) split = true;
+                    if (_snap.Stages[i].X % 50 != 0 || _snap.Stages[i].Y % 50 != 0) _fineDpi.Checked = true;
                 }
                 _activeStage = Math.Max(0, Math.Min(_stageCount - 1, _snap.ActiveStage - 1));
                 _chkSplitXY.Checked = split;
@@ -737,25 +788,10 @@ namespace ViperConfig4
                 _curveCanvas.LoadFrom250(_snap.CustomCurve);
 
                 var t = _snap.Sensor;
-                _btnToggleDev.AccessibleDescription = t.ModeSummary(_zh);
-                _btnToggleDev.Invalidate();
-                _lblSensorRegs.Text = t.Valid
-                    ? string.Format(L("PID:0x{0:X2} | 0F/10:{1:X2}/{2:X2} | SQUAL:0x{3:X2} | b24:40/41/46:{4:X2}/{5:X2}/{6:X2} | b6:53:{7:X2} | 平滑:{8:X2}/{9:X2} | b0:40:{10:X2}",
-                                      "PID:0x{0:X2} | 0F/10:{1:X2}/{2:X2} | SQUAL:0x{3:X2} | b24:40/41/46:{4:X2}/{5:X2}/{6:X2} | b6:53:{7:X2} | Smooth:{8:X2}/{9:X2} | b0:40:{10:X2}"),
-                        t.ProductId, t.Reg0_0F, t.Reg0_10, t.Reg0_07, t.Reg24_40, t.Reg24_41, t.Reg24_46, t.Reg6_53, t.Reg12_4D, t.Reg24_54, t.Reg0_40)
-                    : L("需要刷入 Livehook 固件 (v1.05.00+) 才可读取传感器内部寄存器", "Livehook firmware (v1.05.00+) required to read sensor registers");
-
-                bool hookOn = _snap.HookActive && t.Valid;
-                int activePreset = hookOn ? t.ActiveQuickPresetIndex() : -1;
-                for (int i = 0; i < 4; i++)
-                {
-                    if (_presetBtns[i] != null)
-                    {
-                        _presetBtns[i].Enabled = hookOn;
-                        _presetBtns[i].Selected = (i == activePreset);
-                        _presetBtns[i].Invalidate();
-                    }
-                }
+                ShowSensorRegisters(t);
+                bool hookOn = _snap.Connected && _snap.HookActive && t.Valid;
+                foreach (var button in _presetBtns) button.Enabled = hookOn;
+                if (!hookOn) _chkDbgUnlockWrite.Checked = false;
                 bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
                 if (!hookOn)
                 {
@@ -779,19 +815,23 @@ namespace ViperConfig4
                 }
                 _chkDisableRest.Enabled = _chkAngleSnap.Enabled = _chkDownshift.Enabled =
                     _sldDeadzone.Enabled = _sldLanding.Enabled = _btnRestoreSensor.Enabled =
-                    _tglFrameSync.Enabled = _btnDbgRead.Enabled = _chkDbgUnlockWrite.Enabled = hookOn;
+                    _tglFrameSync.Enabled = _btnLiveSpi.Enabled = _btnDbgRead.Enabled = _chkDbgUnlockWrite.Enabled = hookOn;
                 _btnDbgWrite.Enabled = hookOn && _chkDbgUnlockWrite.Checked;
 
                 if (hookOn)
                 {
-                    bool fsOn = t.FrameSyncEnabled;
+                    int actFps = t.ActualSensorFps();
+                    bool canSync = _snap.PollingRateHz >= 8000 || actFps >= 8000;
+                    bool fsOn = canSync && t.FrameSyncEnabled;
                     bool ocOn = t.Is16KActive && fsOn;
+                    _tglFrameSync.Enabled = canSync;
                     _tglFrameSync.Checked = fsOn;
                     _tglOc16k.Checked = ocOn;
                     _tglOc16k.Enabled = fsOn;
-                    _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
+                    _lblFsPersist.Text = !canSync ? L("需 8K 帧率", "Requires 8K FPS") :
+                                             isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
                                               : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
-                    _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
+                    _lbl16kPersist.Text = !canSync ? L("需 8K 帧率", "Requires 8K FPS") : !fsOn ? L("需先开帧同步", "Need Sync ON")
                                                 : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("重启为 8K", "Reboot: 8K"))
                                                         : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
 
@@ -799,23 +839,25 @@ namespace ViperConfig4
                     _chkAngleSnap.Checked = (t.AngleSnapping == 1);
                     _chkDownshift.Checked = t.CpiDownshift;
                     int dz = Math.Max(0, Math.Min(63, t.DeadzoneRaw));
-                    _sldDeadzone.SetValueImmediate(dz);
+                    _sldDeadzone.SetValue(dz, _presetBusy);
                     _lblDzVal.Text = DescribeDeadzone(dz, _zh);
                     int lv = RegsToLandingSlider(t.Reg12_4D, t.Reg24_54);
-                    _sldLanding.SetValueImmediate(lv);
+                    _sldLanding.SetValue(lv, _presetBusy);
                     _lblLandVal.Text = DescribeLanding(lv, _zh);
 
                     _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
-                    int actFps = t.ActualSensorFps();
                     HighlightFpsButtons(hookOn && isV7, actFps);
                 }
                 else
                 {
                     _tglOc16k.Enabled = false;
+                    _tglFrameSync.Checked = _tglOc16k.Checked = false;
+                    _selectedFpsMode = 0;
                     _lblFsPersist.Text = _lbl16kPersist.Text = "";
                     HighlightFpsButtons(false, 0);
                     _lblFpsCompare.Text = "";
                 }
+                HighlightSmoothingPreset();
 
                 _lvButtons.Items.Clear();
                 _emptyBindings.Visible = !_snap.ButtonsValid;
@@ -881,6 +923,33 @@ namespace ViperConfig4
             Tip(_lblStatus, item.Desc + " (" + sum + ")");
         }
 
+        bool WriteSensorEdits(byte fpsMode)
+        {
+            byte dz = (byte)_sldDeadzone.Value;
+            byte landA, landB;
+            LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
+            var t = _snap.Sensor;
+            // The sync controls are immediate and may be disabled at lower rates.
+            // Keep their saved values, not the temporary state of the switches.
+            if (t.PersistSupported)
+                return _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked,
+                    dz, landA, landB, t.PersistOc16K, t.PersistFrameSyncOff, fpsMode);
+
+            bool ok = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
+            ok &= _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
+            ok &= _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
+            ok &= _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
+            ok &= _transport.WriteLandingSmoothing(landA, landB);
+            return ok;
+        }
+
+        bool NeedsAutoFps()
+        {
+            var t = _snap.Sensor;
+            int locked = ViperTransport.FpsModeToHz(t.PersistFpsOverride);
+            return _snap.HookActive && t.Valid && t.PersistSupported && t.PersistActive && locked > 0 && locked < _selectedRate;
+        }
+
         async void ApplyCurrentPage()
         {
             if (_previewMode) { PreviewNotice(); return; }
@@ -892,6 +961,16 @@ namespace ViperConfig4
 
             if (_currentTab == 0)
             {
+                bool resetFps = NeedsAutoFps();
+                if (resetFps)
+                {
+                    if (!WriteSensorEdits(0))
+                    {
+                        SetStatus(L("无法解除传感器帧率锁定，已中止应用。", "Could not reset sensor FPS. Changes stopped."), C_ERR);
+                        return;
+                    }
+                    log.Add(L("帧率跟随:OK", "Auto FPS:OK"));
+                }
                 if (_selectedRate != _snap.PollingRateHz)
                 {
                     bool ok = _transport.SetPollingRate(_selectedRate);
@@ -925,29 +1004,11 @@ namespace ViperConfig4
                     bool ledOk = _transport.SetDongleLeds((byte)_cmbLeds[0].SelectedIndex, (byte)_cmbLeds[1].SelectedIndex, (byte)_cmbLeds[2].SelectedIndex);
                     allOk &= ledOk; log.Add("LED:" + (ledOk ? "OK" : "FAIL"));
                 }
-                if (_snap.HookActive)
+                if (_snap.HookActive && _snap.Sensor.Valid && !resetFps && !Settings(Sensor).SequenceEqual(_baseline[Sensor]))
                 {
-                    byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
-                    byte landA, landB;
-                    LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
-                    bool fsOn = _tglFrameSync.Checked;
-                    bool oc16k = fsOn && _tglOc16k.Checked;
-                    if (_snap.Sensor.PersistSupported)
-                    {
-                        bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
-                        allOk &= ok;
-                        log.Add(L("传感器持久化:", "Sensor storage:") + (ok ? "OK" : "FAIL"));
-                    }
-                    else
-                    {
-                        bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
-                        bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
-                        bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
-                        bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
-                        bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
-                        allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
-                        log.Add(L("传感器:", "Sensor:") + ((ok1 && ok2 && ok3 && ok4 && ok5) ? "OK" : "PARTIAL"));
-                    }
+                    bool ok = WriteSensorEdits(_snap.Sensor.PersistFpsOverride);
+                    allOk &= ok;
+                    log.Add(L("传感器:", "Sensor:") + (ok ? "OK" : "FAIL"));
                 }
             }
             else if (_currentTab == 1)
@@ -966,31 +1027,10 @@ namespace ViperConfig4
             }
             else if (_currentTab == 2)
             {
-                if (!_snap.HookActive) { SetStatus("未检测到 Livehook，无法写入传感器寄存器。", C_WARN); return; }
-                byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
-                byte landA, landB;
-                LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
-                bool fsOn = _tglFrameSync.Checked;
-                bool oc16k = fsOn && _tglOc16k.Checked;
-
-                if (_snap.Sensor.PersistSupported)
-                {
-                    // 保留当前的 16K、帧同步与独立传感器 FPS 状态一起写入板载 Flash（断电不丢失）
-                    bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, _snap.Sensor.PersistFpsOverride);
-                    allOk &= ok;
-                    log.Add(ok ? "板载Flash持久化+传感器生效:OK" : "持久化写入:FAIL");
-                }
-                else
-                {
-                    bool ok1 = _transport.SpiModifyBits(0, 0x40, 0x80, _chkDisableRest.Checked ? (byte)0x80 : (byte)0x00);
-                    bool ok2 = _transport.SpiWriteVerified(0, 0x56, _chkAngleSnap.Checked ? (byte)0x0D : (byte)0x00);
-                    bool ok3 = _transport.SpiModifyBits(5, 0x44, 0x40, _chkDownshift.Checked ? (byte)0x40 : (byte)0x00);
-                    bool ok4 = _transport.SpiModifyBits(6, 0x6B, 0x3F, dz);
-                    bool ok5 = _transport.WriteLandingSmoothing(landA, landB);
-                    allOk &= ok1 && ok2 && ok3 && ok4 && ok5;
-                    log.Add(string.Format("临时寄存器:{0}", allOk ? "OK" : "PARTIAL"));
-                }
+                SaveSixButtonsToMouse();
+                return;
             }
+            else return;
 
             if (!await ReadSnapshotAndBindAsync()) return;
             if (allOk) PushHistory(string.Join(" ", log), beforeSnap, _snap.Clone());
@@ -1002,11 +1042,19 @@ namespace ViperConfig4
         async void OnSensorFpsClick(byte fpsMode)
         {
             if (_presetBusy) return;
+            int fps = ViperTransport.FpsModeToHz(fpsMode);
+            if (fps > 0 && fps < _selectedRate)
+            {
+                SetStatus(L("传感器帧率不能低于轮询率", "Sensor FPS cannot be lower than the polling rate."), C_WARN);
+                return;
+            }
             if (_previewMode)
             {
                 _selectedFpsMode = fpsMode;
-                int[] map = { 8000, 2000, 4000, 8000, 16000 };
-                HighlightFpsButtons(true, map[fpsMode]);
+                int actual = fps == 0 ? Math.Max(2000, _selectedRate) : fps;
+                _tglFrameSync.Enabled = actual >= 8000;
+                _tglOc16k.Enabled = _tglFrameSync.Enabled && _tglFrameSync.Checked;
+                HighlightFpsButtons(true, actual);
                 return;
             }
             if (!_snap.Connected || !_snap.HookActive) return;
@@ -1017,10 +1065,22 @@ namespace ViperConfig4
             _lblStatus.Refresh();
             try
             {
-                // 如果用户刚在首页点了新的 USB 回报率（如 1K Hz）还没点应用，先顺手切过去再应用独立 FPS
+                // An immediate FPS change must not save unrelated pending edits.
                 if (_currentTab == 0 && _selectedRate > 0 && _selectedRate <= 8000 && _selectedRate != _snap.PollingRateHz)
                 {
-                    _transport.SetPollingRate(_selectedRate);
+                    var t = _snap.Sensor;
+                    if (NeedsAutoFps() && !_transport.WritePersistentSensor(t.DisableRest, t.AngleSnapping == 1, t.CpiDownshift,
+                        (byte)t.DeadzoneRaw, t.Reg12_4D, t.Reg24_54, t.PersistOc16K, t.PersistFrameSyncOff, 0))
+                    {
+                        SetStatus(L("无法解除传感器帧率锁定", "Could not reset sensor FPS."), C_ERR);
+                        return;
+                    }
+                    if (!_transport.SetPollingRate(_selectedRate))
+                    {
+                        if (await ReadSnapshotAndBindAsync())
+                            SetStatus(L("轮询率切换失败，已中止帧率修改。", "Polling rate change failed. FPS change cancelled."), C_ERR);
+                        return;
+                    }
                     System.Threading.Thread.Sleep(160);
                     _snap.PollingRateHz = _selectedRate;
                 }
@@ -1066,7 +1126,7 @@ namespace ViperConfig4
             try
             {
                 string detail;
-                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail);
+                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail, _snap.PollingRateHz);
                 if (!await ReadSnapshotAndBindAsync()) return;
                 if (ok) PushHistory(fsOn ? (oc16k ? "开启 16K" : "开启帧同步") : "关闭帧同步", beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? C_ACCENT : C_ERR);
@@ -1081,7 +1141,23 @@ namespace ViperConfig4
         async void ApplyQuickPresetClick(int presetIdx)
         {
             if (_presetBusy) return;
-            if (_previewMode) { PreviewNotice(); return; }
+            if (_previewMode)
+            {
+                var t = _snap.Sensor;
+                t.Reg6_6B = (byte)PresetDeadzone[presetIdx];
+                LandingSliderToRegs(PresetSmoothing[presetIdx], out t.Reg12_4D, out t.Reg24_54);
+                t.Reg5_44 = (byte)(presetIdx == 0 ? 0x44 : 0x04);
+                _chkDownshift.Checked = t.CpiDownshift;
+                _sldDeadzone.SetValue(t.DeadzoneRaw, true);
+                _sldLanding.SetValue(PresetSmoothing[presetIdx], true);
+                _lblDzVal.Text = DescribeDeadzone(_sldDeadzone.Value, _zh);
+                _lblLandVal.Text = DescribeLanding(_sldLanding.Value, _zh);
+                HighlightSmoothingPreset();
+                ShowSensorRegisters(t);
+                UpdateEditIndicators();
+                PreviewNotice();
+                return;
+            }
             if (!_snap.Connected || !_snap.HookActive) { SetStatus(L("切换预设需要 Livehook", "Presets require Livehook."), C_WARN); return; }
 
             _presetBusy = true;
@@ -1093,10 +1169,11 @@ namespace ViperConfig4
             try
             {
                 string detail;
-                bool ok = _transport.ApplyQuickPreset(presetIdx, _snap.Sensor.PersistSupported, out detail);
+                bool ok = _transport.ApplyQuickPreset(presetIdx, _snap.Sensor.PersistSupported, out detail, _snap.PollingRateHz);
                 if (!await ReadSnapshotAndBindAsync()) return;
                 if (ok) PushHistory(name, beforeSnap, _snap.Clone());
-                SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? C_ACCENT : C_ERR);
+                SetStatus(ok ? L("已应用：", "Applied: ") + name :
+                    L("写入失败，请检查设备连接。", "Write failed. Check the device connection."), ok ? C_ACCENT : C_ERR);
             }
             finally
             {
@@ -1109,7 +1186,7 @@ namespace ViperConfig4
         {
             if (_previewMode || !_snap.HookActive) return;
             var beforeSnap = _snap.Clone();
-            bool ok = _transport.RestoreStock8kSensorBaseline();
+            bool ok = _transport.RestoreStock8kSensorBaseline(_snap.PollingRateHz);
             if (!await ReadSnapshotAndBindAsync()) return;
             if (ok) PushHistory("恢复 V4 原厂 8K 传感器基线", beforeSnap, _snap.Clone());
             SetStatus(ok ? L("已恢复原厂 8K 基线", "Stock 8K baseline restored") : L("恢复失败，请重试", "Restore failed. Please retry."), ok ? C_ACCENT : C_ERR);
@@ -1174,6 +1251,15 @@ namespace ViperConfig4
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == WM_DEVICECHANGE && _hotplugTimer != null)
+            {
+                int change = m.WParam.ToInt32();
+                if (change == DBT_DEVNODES_CHANGED || change == DBT_DEVICEARRIVAL || change == DBT_DEVICEREMOVECOMPLETE)
+                {
+                    _hotplugTimer.Stop();
+                    _hotplugTimer.Start();
+                }
+            }
             if (m.Msg == WM_INPUT && _sampling)
             {
                 uint hdrSize = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
@@ -1200,6 +1286,7 @@ namespace ViperConfig4
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
+            SetSampling(false);
             // A background open/read must finish before the shared HID handle is released.
             if (_pendingRead != null && !_pendingRead.IsCompleted)
                 _pendingRead.ContinueWith(t => _transport.Dispose(), TaskScheduler.Default);
@@ -1212,6 +1299,7 @@ namespace ViperConfig4
         {
             if (disposing)
             {
+                if (_hotplugTimer != null) { _hotplugTimer.Dispose(); _hotplugTimer = null; }
                 if (_rawUiTimer != null) _rawUiTimer.Dispose();
                 _tips.Dispose();
             }

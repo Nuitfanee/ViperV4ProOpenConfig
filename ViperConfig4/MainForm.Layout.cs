@@ -276,7 +276,7 @@ namespace ViperConfig4
             WatchEdits();
         }
 
-        // These comparisons affect presentation only. Apply still uses the original transactions.
+        // Reuse the edit baseline to skip unchanged sensor writes.
         readonly int[] _editableViews = { 0, 1, Power, Calibration, Sensor };
         readonly decimal[][] _baseline = new decimal[PageCount][];
 
@@ -434,7 +434,7 @@ namespace ViperConfig4
             int multiCount = _multiCount, multiActive = _multiActive;
             byte fps = _selectedFpsMode;
             bool frameSync = _tglFrameSync.Checked, highRate = _tglOc16k.Checked;
-            bool split = _chkSplitXY.Checked, asymmetric = _lodAsym.Selected;
+            bool split = _chkSplitXY.Checked, fineDpi = _fineDpi.Checked, asymmetric = _lodAsym.Selected;
             var x = Array.ConvertAll(_dpiX, n => n.Value);
             var y = Array.ConvertAll(_dpiY, n => n.Value);
             int preset = _lodPreset, lift = _lodLift, land = _lodLand;
@@ -455,6 +455,7 @@ namespace ViperConfig4
                 _selectedRate = rate; HighlightRateButtons();
                 _multiCount = multiCount; _multiActive = multiActive;
                 _stageCount = count; _activeStage = active; _chkSplitXY.Checked = split;
+                _fineDpi.Checked = fineDpi;
                 for (int i = 0; i < 5; i++) { _dpiX[i].Value = x[i]; _dpiY[i].Value = y[i]; }
                 UpdateDpiSplitUi();
                 SetLodSettings(asymmetric, preset, lift, land);
@@ -469,7 +470,10 @@ namespace ViperConfig4
                     _tglOc16k.Checked = highRate;
                     OnSensorFpsClick(fps);
                 }
+                else HighlightFpsButtons(_snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion),
+                    _snap.Sensor.ActualSensorFps());
                 _sldDeadzone.Value = dz; _sldLanding.Value = smooth;
+                HighlightSmoothingPreset();
                 for (int i = 0; i < 6; i++) { _cmbBtnCat[i].SelectedIndex = cats[i]; _cmbBtnAct[i].SelectedIndex = acts[i]; }
                 SelectBinding(selectedKey);
                 _lbMacros.SelectedIndex = macro; _chkMacroAdv.Checked = adv; _chkMacroRealDelay.Checked = real;
@@ -507,7 +511,16 @@ namespace ViperConfig4
                 BackColor = Ui.Panel, ForeColor = Ui.Ink, BorderStyle = BorderStyle.None, Font = Ui.Font(14) };
             notes.Controls.Add(_txtChangelog);
             p.Controls.Add(notes);
-            _flashNotice = Caption(p, L("刷写时请保持 USB 有线直连", "Keep the mouse connected via USB during flashing."), 0, 477, 427, 38, 13, false, true);
+            _flashNotice = Caption(p, L("刷写时请保持 USB 有线直连", "Keep USB connected while flashing."), 0, 477, 270, 38, 13, false, true);
+            ActionButton(p, L("清理更新器残留", "Clear updater cache"), "trash-2", 283, 477, 217, () => {
+                if (_previewMode) { PreviewNotice(); return; }
+                int removed, remaining;
+                FirmwareManager.CleanAllUpdaterTempResidue(null, out removed, out remaining);
+                string result = string.Format(L("已清理 {0} 项更新器残留", "Cleared {0} updater cache item(s)."), removed);
+                if (remaining > 0)
+                    result += string.Format(L("，{0} 项仍被占用，请关闭更新器后重试。", " {0} locked. Close the updater and retry."), remaining);
+                SetStatus(result, remaining > 0 ? C_WARN : C_ACCENT);
+            }).Height = 38;
             _btnDoRollback = ActionButton(p, L("回滚原厂固件", "Restore stock"), "rotate-ccw", 510, 477, 170, RunRollbackToStock);
             _btnDoUpdate = ActionButton(p, L("更新固件", "Flash firmware"), "download", 690, 477, 190, RunSelectedFirmwareUpdate, null, true);
             _btnDoRollback.Height = _btnDoUpdate.Height = 38;

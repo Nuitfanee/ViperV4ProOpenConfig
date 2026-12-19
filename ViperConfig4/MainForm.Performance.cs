@@ -17,7 +17,7 @@ namespace ViperConfig4
         int _lodPreset, _lodLift, _lodLand;
         Panel _batteryPanel, _sleepPanel, _alertPanel, _dpiSurface, _rateSurface;
         SmoothSlider _minutesTrack, _lowTrack;
-        UiCheck _multiple;
+        UiCheck _multiple, _fineDpi;
         int _multiCount = 2, _multiActive;
 
         Panel SettingsPanel(Panel page, int y, int height, string title, string help)
@@ -42,7 +42,18 @@ namespace ViperConfig4
         void BuildPagePerformance(Panel p)
         {
             var dpi = _dpiSurface = SettingsPanel(p, 0, 326, L("灵敏度", "Sensitivity"),
-                L("100 至 50,000 DPI，每次调整 50。绿色编号为当前档位。", "100 to 50,000 DPI in steps of 50. Green marks the active stage."));
+                L("100 至 50,000 DPI。步进为 50 或 1，手动输入保留整数。", "100 to 50,000 DPI. Step by 50 or 1. Typed values stay exact."));
+            _fineDpi = Switch(dpi, L("1 DPI 精调", "1 DPI step"), 350, 87, 144);
+            _fineDpi.LabelFirst = true;
+            _fineDpi.Font = Ui.Font(16);
+            _fineDpi.CheckedChanged += (s,e) => {
+                int step = _fineDpi.Checked ? 1 : 50;
+                for (int i = 0; i < 5; i++)
+                {
+                    _dpiX[i].Increment = _dpiY[i].Increment = step;
+                    _axis[i,0].Step = _axis[i,1].Step = step;
+                }
+            };
             var split = Switch(dpi, L("独立 X / Y", "Split X / Y"), 574, 87, 136);
             split.LabelFirst = true;
             split.Font = Ui.Font(16);
@@ -217,6 +228,9 @@ namespace ViperConfig4
             for (int i = 0; i < _rateBtns.Length; i++) _rateBtns[i].Selected = _rateVals[i] == _selectedRate;
             _latency.Text = string.Format(L("每秒报告 {0} 次，间隔 {1:0.###} ms", "{0} Hz     ·     {1:0.###} ms report interval"), _selectedRate, 1000.0 / _selectedRate);
             if (_batteryPanel != null && !_batteryPanel.IsDisposed) _batteryPanel.Invalidate();
+            if (!_loadingUi && _fpsBtns[0] != null && !_fpsBtns[0].IsDisposed)
+                HighlightFpsButtons(_snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion),
+                    _snap.Sensor.ActualSensorFps());
         }
 
         void UpdateLodLabels()
@@ -358,19 +372,19 @@ namespace ViperConfig4
         {
             const int inset = 32, inner = CARD_W - 2 * inset;
             var p = Surface(page, 0, 0, CARD_W, 528, null);
-            var title = Caption(p, L("快速预设", "Presets"), 28, 0, 220, 32, 19);
+            var title = Caption(p, L("平滑组合", "Smoothing presets"), 28, 0, 220, 32, 19);
             title.ForeColor = Ui.Green;
             var immediate = Caption(p, L("预设、帧率与同步即时生效", "Presets, FPS & sync apply instantly"),
                 400, 0, 452, 32, 14, false, true, true);
-            string[] presets = { L("原厂 8K", "Stock 8K"), L("V3 Pro 手感", "V3 Pro 8K"), L("16K 同步", "16K sync"), L("自由异步", "Free async") };
-            string[] glyphs = { "mouse", "target", "zap", "waves" };
-            string[] tips = { L("原厂死区与平滑", "Stock deadzone and smoothing"),
-                L("死区 32，平滑 2，保留 8K 同步", "Deadzone 32, smoothing 2, 8K sync"),
-                L("16K 高频同步", "16K high-frequency sync"), L("关闭帧同步", "Disable frame sync") };
+            string[] presets = { L("V4P 原厂柔稳", "V4P stock"), L("V3P 经典均衡", "V3P balanced"),
+                L("零死区微平滑", "Zero deadzone"), L("零阻尼裸感", "Raw") };
+            string[] glyphs = { "mouse", "target", "waves", "zap" };
             for (int i = 0; i < 4; i++)
             {
                 int id = i;
-                var b = ActionButton(p, presets[i], glyphs[i], inset + 207*i, 0, 195, () => ApplyQuickPresetClick(id), tips[i]);
+                string tip = string.Format(L("死区 {0} · 落地平滑 {1} · 静置降档{2}", "Deadzone {0} · Smoothing {1} · Idle downshift {2}"),
+                    PresetDeadzone[i], PresetSmoothing[i], i == 0 ? L("开", "on") : L("关", "off"));
+                var b = ActionButton(p, presets[i], glyphs[i], inset + 207*i, 0, 195, () => ApplyQuickPresetClick(id), tip);
                 b.Font = Ui.Font(16);
                 b.IconSize = 22;
                 b.TextImageRelation = TextImageRelation.ImageAboveText;
@@ -423,6 +437,9 @@ namespace ViperConfig4
             _chkDisableRest = Switch(p, L("禁用休眠", "Disable rest"), inset, 0, 240);
             _chkAngleSnap = Switch(p, L("直线修正", "Angle snapping"), 320, 0, 240);
             _chkDownshift = Switch(p, L("静置降档", "Idle downshift"), 608, 0, 240);
+            _sldDeadzone.ValueChanged += (s,e) => HighlightSmoothingPreset();
+            _sldLanding.ValueChanged += (s,e) => HighlightSmoothingPreset();
+            _chkDownshift.CheckedChanged += (s,e) => HighlightSmoothingPreset();
             foreach (UiCheck toggle in new[] { _chkDisableRest, _chkAngleSnap, _chkDownshift })
             {
                 toggle.LabelFirst = true;
@@ -476,10 +493,41 @@ namespace ViperConfig4
             fit(null, EventArgs.Empty);
         }
 
+        static readonly int[] PresetDeadzone = { 40, 32, 0, 0 };
+        static readonly int[] PresetSmoothing = { 32, 2, 2, 0 };
+
+        void HighlightSmoothingPreset()
+        {
+            for (int i = 0; i < _presetBtns.Length; i++)
+                _presetBtns[i].Selected = _snap.Connected && _snap.HookActive && _snap.Sensor.Valid &&
+                    _sldDeadzone.Value == PresetDeadzone[i] && _sldLanding.Value == PresetSmoothing[i] && _chkDownshift.Checked == (i == 0);
+        }
+
+        void ShowSensorRegisters(SensorTelemetry t)
+        {
+            _btnToggleDev.AccessibleDescription = t.ModeSummary(_zh);
+            _btnToggleDev.Invalidate();
+            if (!t.Valid) _lblSensorRegs.Text = L("需 Livehook 固件", "Livehook firmware required");
+            else if (t.LiveSpiRead)
+                _lblSensorRegs.Text = string.Format("SPI  PID:{0:X2}  SQUAL:{1:X2}  b24:40/41/46:{2:X2}/{3:X2}/{4:X2}  b6:53:{5:X2}  b12:4D:{6:X2}  b24:54:{7:X2}  b0:40:{8:X2}",
+                    t.ProductId, t.Reg0_07, t.Reg24_40, t.Reg24_41, t.Reg24_46, t.Reg6_53, t.Reg12_4D, t.Reg24_54, t.Reg0_40);
+            else
+                _lblSensorRegs.Text = string.Format(L("RAM  {0}  标志:{1:X2}  死区:{2}  平滑:{3:X2}/{4:X2}  FPS:{5}",
+                    "RAM  {0}  Flags:{1:X2}  Deadzone:{2}  Smoothing:{3:X2}/{4:X2}  FPS:{5}"),
+                    t.PersistActive ? L("板载", "Onboard") : L("原厂", "Stock"), t.PersistFlags, t.DeadzoneRaw,
+                    t.Reg12_4D, t.Reg24_54, t.PersistFpsOverride == 0 ? L("自动", "Auto") : ViperTransport.FpsModeToHz(t.PersistFpsOverride).ToString());
+        }
+
         void BuildSensorRegisters(Panel registers)
         {
-            _lblSensorRegs = Caption(registers, "", 0, 0, registers.Width, 32, 13, false, true);
+            _lblSensorRegs = Caption(registers, "", 0, 0, registers.Width - 168, 32, 13, false, true);
             _lblSensorRegs.Font = new Font("Consolas", 13, GraphicsUnit.Pixel);
+            _btnLiveSpi = ActionButton(registers, L("读取实时 SPI", "Read live SPI"), "activity", registers.Width - 156, 0, 156,
+                async () => {
+                    if (_previewMode) { PreviewNotice(); return; }
+                    if (_snap.Connected && _snap.HookActive) await ReadSnapshotAndBindAsync(DeviceRead.LiveRegisters);
+                });
+            _btnLiveSpi.Enabled = false;
             Caption(registers, L("寄存器组", "Bank"), 0, 33, 110);
             Caption(registers, L("地址 (HEX)", "Reg (hex)"), 120, 33, 110);
             Caption(registers, L("值 (HEX)", "Val (hex)"), 240, 33, 110);
@@ -520,8 +568,10 @@ namespace ViperConfig4
         {
             for (int i = 0; i < 5; i++)
             {
-                _fpsBtns[i].Enabled = enabled && (i != 0 || _selectedFpsMode != 0);
-                _fpsBtns[i].Selected = i > 0 && actualFps == (1000 << i);
+                int hz = ViperTransport.FpsModeToHz((byte)i);
+                bool allowed = enabled && (i == 0 ? _selectedFpsMode != 0 : hz >= _selectedRate);
+                _fpsBtns[i].Enabled = allowed;
+                _fpsBtns[i].Selected = allowed && actualFps == hz;
             }
             _lblFpsCompare.Text = actualFps == 0 ? "" : _snap.PollingRateHz + " Hz  /  " + actualFps + " FPS";
             _lblFpsHint.Text = !enabled ? L("需 v1.07+", "Requires v1.07+") :
