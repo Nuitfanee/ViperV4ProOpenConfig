@@ -29,7 +29,7 @@ namespace ViperConfig4
     static class Program
     {
         public const string ProductName = "ViperV4ProOpenConfig";
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.0";
 
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
