@@ -434,17 +434,27 @@ namespace ViperConfig4
             p.Controls.AddRange(new Control[] { _sldDeadzone, _sldLanding });
             _sldDeadzone.ValueChanged += (s,e) => _lblDzVal.Text = DescribeDeadzone(_sldDeadzone.Value, _zh);
             _sldLanding.ValueChanged += (s,e) => _lblLandVal.Text = DescribeLanding(_sldLanding.Value, _zh);
-            _chkDisableRest = Switch(p, L("禁用休眠", "Disable rest"), inset, 0, 240);
-            _chkAngleSnap = Switch(p, L("直线修正", "Angle snapping"), 320, 0, 240);
-            _chkDownshift = Switch(p, L("静置降档", "Idle downshift"), 608, 0, 240);
+            Func<string, int, UiCheck> tuningSwitch = (text, column) => {
+                var font = Ui.Font(16);
+                int width;
+                // Match Ui.DrawText's typographic metrics, including for the longer English labels.
+                using (var g = Graphics.FromHwnd(IntPtr.Zero))
+                using (var format = StringFormat.GenericTypographic)
+                {
+                    g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                    width = (int)Math.Ceiling(g.MeasureString(text, font, int.MaxValue, format).Width) + 16 + 38;
+                }
+                var toggle = Switch(p, text, inset + (inner - width) * column / 2, 0, width);
+                toggle.LabelFirst = true;
+                toggle.Font = font;
+                return toggle;
+            };
+            _chkDisableRest = tuningSwitch(L("禁用休眠", "Disable rest"), 0);
+            _chkAngleSnap = tuningSwitch(L("直线修正", "Angle snapping"), 1);
+            _chkDownshift = tuningSwitch(L("静置降档", "Idle downshift"), 2);
             _sldDeadzone.ValueChanged += (s,e) => HighlightSmoothingPreset();
             _sldLanding.ValueChanged += (s,e) => HighlightSmoothingPreset();
             _chkDownshift.CheckedChanged += (s,e) => HighlightSmoothingPreset();
-            foreach (UiCheck toggle in new[] { _chkDisableRest, _chkAngleSnap, _chkDownshift })
-            {
-                toggle.LabelFirst = true;
-                toggle.Font = Ui.Font(16);
-            }
             _chkDisableRest.Enabled = _chkAngleSnap.Enabled = _chkDownshift.Enabled = false;
             var registersLine = Rule(p, inset, 0, inner);
             _btnToggleDev = new RegisterToggle {
