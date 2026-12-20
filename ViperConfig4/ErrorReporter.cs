@@ -28,7 +28,7 @@ namespace ViperConfig4
     /// </summary>
     public static class ErrorReporter
     {
-        public const string APP_VERSION = "v1.09.00";
+        public const string APP_VERSION = "v2.00.00";
         public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
         public const string QQ_GROUP = "572340722";
         const int MAX_RING_LINES = 200;
@@ -46,7 +46,7 @@ namespace ViperConfig4
             {
                 try
                 {
-                    string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+                    string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ViperConfig4", "logs");
                     Directory.CreateDirectory(dir);
                     return Path.Combine(dir, "viper_" + DateTime.Now.ToString("yyyyMMdd") + ".log");
                 }

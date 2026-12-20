@@ -25,7 +25,10 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     (Join-Path $dir 'ErrorReporter.cs') `
     (Join-Path $dir 'MacroEngine.cs') `
     (Join-Path $dir 'SensitivityMatcherDialog.cs') `
+    (Join-Path $dir 'UiTheme.cs') `
+    (Join-Path $dir 'UiControls.cs') `
     (Join-Path $dir 'MainForm.cs') `
+    (Join-Path $dir 'MainForm.Pages.cs') `
     (Join-Path $dir 'MainForm.KeysAndTools.cs')
 
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }

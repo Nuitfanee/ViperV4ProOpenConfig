@@ -141,11 +141,10 @@ namespace ViperConfig4
 
         static ComboBox MakeDarkCombo(Point loc, int w)
         {
-            return new ComboBox
+            return new DarkComboBox
             {
-                Location = loc, Width = w, DropDownStyle = ComboBoxStyle.DropDownList,
-                BackColor = Color.FromArgb(30, 36, 44), ForeColor = Color.FromArgb(236, 241, 246),
-                FlatStyle = FlatStyle.Flat, Font = new Font("Microsoft YaHei UI", 8.8f)
+                Location = loc, Width = w,
+                Font = new Font("Microsoft YaHei UI", 8.8f)
             };
         }
 
@@ -281,7 +280,7 @@ namespace ViperConfig4
             // Card 2: 基础 + 高级软件宏
             var cMac = new CardPanel
             {
-                Location = new Point(0, 264), Size = new Size(CARD_W, 430),
+                Location = new Point(0, 264), Size = new Size(CARD_W, 456),
                 CardTitle = L("基础 + 高级软件宏（驱动端 · 支持托盘运行）", "Basic & Advanced Macros (Software · Tray Mode)"),
                 CardSubtitle = L("支持录制/编辑/随机抖动 · 按 Pause 急停 · 8K FPS 竞技建议关闭总开关以保零钩子延迟",
                                  "Record/edit/jitter · Pause to stop · Keep OFF during 8K FPS play for zero hook overhead")
@@ -311,7 +310,7 @@ namespace ViperConfig4
             _lbMacros = new ListBox
             {
                 Location = new Point(16, 86), Size = new Size(192, 260),
-                BackColor = Color.FromArgb(18, 22, 28), ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = C_BG, ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9.0f), IntegralHeight = false
             };
             _lbMacros.SelectedIndexChanged += (s, e) => { if (!_suppressMacroUi) BindSelectedMacroToUi(); };
@@ -367,7 +366,7 @@ namespace ViperConfig4
             _lbSteps = new ListBox
             {
                 Location = new Point(rx, 138), Size = new Size(rw, 174),
-                BackColor = Color.FromArgb(16, 20, 26), ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
+                BackColor = C_BG, ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Consolas", 9.0f), IntegralHeight = false
             };
             cMac.Controls.Add(_lbSteps);
@@ -394,7 +393,7 @@ namespace ViperConfig4
             cMac.Controls.AddRange(new Control[] { _cmbAddKey, btnAddK, _numAddDelay, btnAddD, btnUp, btnDn, btnDelS, btnClrS, btnTest });
 
             // 高级工具栏（默认隐藏，勾选高级模式展开）
-            _pnlMacroAdv = new Panel { Location = new Point(rx, 352), Size = new Size(rw, 36), BackColor = Color.FromArgb(20, 28, 36), Visible = false };
+            _pnlMacroAdv = new Panel { Location = new Point(rx, 352), Size = new Size(rw, 36), BackColor = UiTheme.Card2, Visible = false };
             _cmbAdvKind = MakeDarkCombo(new Point(6, 5), 112);
             _cmbAdvKind.Items.AddRange(new object[] { "Key Tap", "Key Down", "Key Up", "Mouse Left", "Mouse Right" });
             _cmbAdvKind.SelectedIndex = 0;
@@ -414,8 +413,8 @@ namespace ViperConfig4
             {
                 Text = L("合规提示：软件宏仅限常规办公及允许宏的合法场景，需保持驱动运行（最小化可收进托盘）。部分内核反作弊游戏会拦截或禁止软件宏。",
                          "Note: Software macros are for office/permitted scenarios only (runs in tray). Kernel anti-cheat games may block or prohibit them."),
-                Location = new Point(16, 396), Size = new Size(CARD_W - 32, 20),
-                ForeColor = Color.FromArgb(148, 162, 178), Font = new Font("Microsoft YaHei UI", 7.8f)
+                Location = new Point(16, 426), Size = new Size(CARD_W - 32, 20),
+                ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.8f)
             });
             p.Controls.Add(cMac);
 

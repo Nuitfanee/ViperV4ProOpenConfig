@@ -52,16 +52,16 @@ namespace ViperConfig4
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         static extern uint GetRawInputDeviceInfo(IntPtr hDevice, uint uiCommand, StringBuilder pData, ref uint pcbSize);
 
-        // 配色
-        static readonly Color C_BG = Color.FromArgb(14, 18, 22);
-        static readonly Color C_PANEL = Color.FromArgb(22, 27, 34);
-        static readonly Color C_BORDER = Color.FromArgb(46, 56, 68);
-        static readonly Color C_GREEN = Color.FromArgb(0, 230, 118);
-        static readonly Color C_GREEN_D = Color.FromArgb(18, 56, 38);
-        static readonly Color C_AMBER = Color.FromArgb(255, 183, 77);
-        static readonly Color C_CYAN = Color.FromArgb(56, 189, 248);
-        static readonly Color C_WHITE = Color.FromArgb(240, 244, 248);
-        static readonly Color C_MUTED = Color.FromArgb(142, 156, 170);
+        // 配色（同步方案 C Aero Telemetry 主题）
+        static readonly Color C_BG = UiTheme.Bg;
+        static readonly Color C_PANEL = UiTheme.Card;
+        static readonly Color C_BORDER = UiTheme.Border;
+        static readonly Color C_GREEN = UiTheme.Accent;
+        static readonly Color C_GREEN_D = UiTheme.AccentSoft;
+        static readonly Color C_AMBER = UiTheme.Warn;
+        static readonly Color C_CYAN = UiTheme.Cyan;
+        static readonly Color C_WHITE = UiTheme.Text;
+        static readonly Color C_MUTED = UiTheme.Muted;
 
         // 推荐最小有效移动距离（约 10–15 cm @ 800 DPI ≈ 3200，这里设 1600 就能出高准度）
         const double TARGET_DIST = 2400.0;
