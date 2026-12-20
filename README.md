@@ -1,6 +1,6 @@
 # ViperV4ProOpenConfig
 
-ViperConfig4 页面重构版，仅修改原项目的 UI，[禁止商用](LICENSE)。
+ViperConfig4 页面重构版，仅修改原项目的 UI，出现问题找原项目，[禁止商用](LICENSE)。
 
 客户端 `ViperV4ProOpenConfig.exe` 和固件补丁生成器 `PatchBuilderV7.exe` 均已编译，可在 [Releases](https://github.com/Nuitfanee/ViperV4ProOpenConfig/releases/latest) 下载。
 
