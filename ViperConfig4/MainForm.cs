@@ -725,13 +725,13 @@ namespace ViperConfig4
                     "【板载设置保留与清理说明】\n" +
                     "• 若当前补丁固件在线，启动回滚前会自动清空补丁的板载 8 字节高级设置槽（死区 / 落地平滑 / 帧同步 / 16K / 独立 FPS），防止残留影响后续重刷；\n" +
                     "• DPI 档位、USB 回报率、LOD 高度、角度、按键映射等雷蛇原厂板载设置将会保留，不会被重置为出厂默认值；\n" +
-                    "• 回滚完成后建议拔线并将鼠标底部开关拨至 OFF 断电 5 秒重启。",
+                    "• 回滚完成后建议拔线并将鼠标底部开关拨至 OFF 断电 5 秒以上重启。",
                     "Confirm rollback to stock Razer firmware v{0}?\n\n" +
                     "Notes:\n• {1}\n\n" +
                     "[Onboard Settings Notice]\n" +
                     "• If patched firmware is online, the 8-byte custom advanced slot (deadzone / landing / Frame Sync / 16K / Sensor FPS) will be cleared before launching the rollback updater.\n" +
                     "• Stock Razer onboard settings (DPI stages, polling rate, LOD, rotation angle, button bindings) are PRESERVED and will not be factory-reset.\n" +
-                    "• After flashing, unplug USB and power-cycle the bottom switch (OFF for 5s)."),
+                    "• After flashing, unplug USB and power-cycle the bottom switch (OFF for 5+ seconds)."),
                     rb.Version, notes),
                 L("确认撤销更新（回滚原厂）", "Confirm Stock Rollback"),
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -772,7 +772,7 @@ namespace ViperConfig4
 
             string err;
             if (FirmwareManager.LaunchUpdaterElevated(rb, out err))
-                SetStatus(L("✓ 已校验 SHA-256 并启动原厂回滚更新器，刷完建议断电 5 秒重启后再点「刷新」。", "✓ SHA-256 verified and stock rollback updater launched. Power-cycle 5s after flashing."), UiTheme.Warn);
+                SetStatus(L("✓ 已校验 SHA-256 并启动原厂回滚更新器，刷完建议断电 5 秒以上重启后再点「刷新」。", "✓ SHA-256 verified and stock rollback updater launched. Power-cycle OFF 5+ seconds after flashing."), UiTheme.Warn);
             else
                 SetStatus("✗ " + err, UiTheme.Err);
         }
@@ -802,11 +802,11 @@ namespace ViperConfig4
                     "确认清空补丁写入的板载高级设置槽（死区 / 落地平滑 / 帧同步 / 16K / 独立传感器 FPS）？\n\n" +
                     "• 本操作会清除自定义持久槽，让传感器恢复原厂开机默认策略；\n" +
                     "• DPI 档位、USB 回报率、LOD 高度、角度、按键映射等雷蛇原厂设置将会保留，不会被重置；\n" +
-                    "• 清空完成后请拔线并拨动底部开关断电 5 秒重启以彻底生效。",
+                    "• 清空完成后请拔线并拨动底部开关断电 5 秒以上重启后生效。",
                     "Clear the custom onboard advanced settings slot (deadzone / landing / Frame Sync / 16K / Sensor FPS)?\n\n" +
                     "• Restores sensor boot behavior to stock defaults.\n" +
                     "• Stock Razer settings (DPI, polling rate, LOD, angle, buttons) are preserved.\n" +
-                    "• Unplug USB and power-cycle the bottom switch (OFF for 5s) afterward."),
+                    "• Unplug USB and power-cycle the bottom switch (OFF for 5+ seconds) to take effect."),
                 L("确认清空板载高级设置", "Confirm Clear Onboard Advanced Settings"),
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 
@@ -819,7 +819,7 @@ namespace ViperConfig4
             {
                 ErrorReporter.Log("INFO", "Firmware page manual ClearPersistentSensor: OK");
                 ReadSnapshotAndBind();
-                SetStatus(L("✓ 已清空板载高级设置槽（原厂 DPI / 回报率 / LOD 已保留），请拔线断电 5 秒重启生效。", "✓ Cleared onboard advanced slot (DPI/polling/LOD preserved). Power-cycle 5s to take effect."), UiTheme.Accent);
+                SetStatus(L("✓ 已清空板载高级设置槽（原厂 DPI / 回报率 / LOD 已保留），请拔线并断电 5 秒以上重启后生效。", "✓ Cleared onboard advanced slot (DPI/polling/LOD preserved). Power-cycle OFF 5+ seconds to take effect."), UiTheme.Accent);
             }
             else
             {
@@ -1697,7 +1697,7 @@ namespace ViperConfig4
                     ErrorReporter.Log("INFO", string.Format("Low-polling FPS auto-reset: targetRate={0}Hz, prevOverride={1}, prevOc16k={2}, writeOk={3}",
                         _selectedRate, _snap.Sensor.PersistFpsOverride, _snap.Sensor.PersistOc16K, clrFpsOk));
                     log.Add(clrFpsOk
-                        ? L("独立FPS已自动改回跟随(请断电5秒重启生效)", "Sensor FPS reset to Auto (power-cycle 5s to apply)")
+                        ? L("独立FPS已自动改回跟随(请断电5秒以上重启后生效)", "Sensor FPS reset to Auto (power-cycle OFF 5+ seconds to take effect)")
                         : L("独立FPS恢复跟随:FAIL", "Sensor FPS Auto-reset:FAIL"));
                 }
 
@@ -1829,10 +1829,10 @@ namespace ViperConfig4
                         actualFps = desiredFps;
 
                     string lockNote;
-                    bool lockOk = _transport.CheckLockHealthy(curRate, desiredFps, actualFps, out lockNote);
+                    bool lockOk = _transport.CheckLockHealthy(curRate, desiredFps, actualFps, out lockNote, _zh);
                     if (!lockOk || lodChanged)
                     {
-                        log.Add(L("建议断电 5 秒重启鼠标刷新锁相", "Power-cycle mouse (5s) to refresh phase lock"));
+                        log.Add(L("建议断电 5 秒以上重启后生效（刷新锁相）", "Power-cycle OFF 5+ seconds to take effect (refresh phase lock)"));
                     }
                     else if (!string.IsNullOrEmpty(lockNote))
                     {
@@ -1843,11 +1843,11 @@ namespace ViperConfig4
                 {
                     // 弹窗显式提醒断电重启，避免用户在低回报率下带着残留的高帧率运行态继续游戏引发光标突跳
                     string pwrTip = (_snap.Pid == 0x00E5)
-                        ? L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请拔插一次 USB 线（并确保底部开关断电 5 秒）重启鼠标使更改彻底生效。",
-                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease replug USB / power-cycle the mouse for 5 seconds to apply cleanly.")
-                        : L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请将鼠标底部电源开关拨至 OFF 断电 5 秒后再开启，使更改彻底生效。",
-                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease switch the bottom power button OFF for 5 seconds and turn back ON to apply cleanly.");
-                    MessageBox.Show(this, pwrTip, L("已恢复传感器 FPS 自动跟随（请断电重启）", "Sensor FPS Reset to Auto (Power-Cycle Required)"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        ? L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请拔掉 USB 线并将底部开关拨至 OFF 断电 5 秒以上重启后生效。",
+                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease unplug USB and power-cycle the bottom switch OFF for 5+ seconds to take effect.")
+                        : L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请将鼠标底部电源开关拨至 OFF 断电 5 秒以上重启后生效。",
+                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease switch the bottom power button OFF for 5+ seconds and turn back ON to take effect.");
+                    MessageBox.Show(this, pwrTip, L("已恢复传感器 FPS 自动跟随（请断电 5 秒以上重启）", "Sensor FPS Reset to Auto (Power-Cycle 5+ Seconds Required)"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             else if (_currentTab == 2)
@@ -1973,9 +1973,10 @@ namespace ViperConfig4
                 else
                 {
                     _lblFpsHint.Text = actualFps > 0
-                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K（写入后请断电 5 秒重启生效）",
-                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (power-cycle 5s to apply)"), actualFps)
-                        : L("选好回报率点右下角「应用」；独立 FPS 仅在 8K 回报率下可选。", "Click Apply for polling rate; independent FPS is 8K-only.");
+                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K（写入后请断电 5 秒以上重启后生效）",
+                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (power-cycle OFF 5+ seconds to take effect)"), actualFps)
+                        : L("选好回报率点右下角「应用」；仅 8K 回报率下可选独立 8K/16K FPS（写入后请断电 5 秒以上重启后生效）。",
+                            "Click Apply for polling rate; independent 8K/16K FPS is 8K-only (power-cycle OFF 5+ seconds to take effect).");
                     _lblFpsHint.ForeColor = UiTheme.Dim;
                 }
             }
@@ -2149,7 +2150,11 @@ namespace ViperConfig4
             bool ok = _transport.RestoreStock8kSensorBaseline(_snap.PollingRateHz);
             ReadSnapshotAndBind();
             if (ok) PushHistory("恢复 V4 原厂 8K 传感器基线", beforeSnap, _snap.Clone());
-            SetStatus(ok ? "✓ 已一键恢复 V4 原厂 8K 传感器基线并清除持久覆盖（可 Ctrl+Z 撤销）！" : "⚠ 恢复基线时发生读写错误，请重试。", ok ? UiTheme.Accent : UiTheme.Err);
+            SetStatus(ok
+                ? L("✓ 已恢复 V4P 原厂传感器基线并清除持久覆盖（若此前关闭过帧同步或改过独立 FPS，请断电 5 秒以上重启后生效）。",
+                    "✓ Restored V4P stock sensor baseline & cleared persistent slot (if Frame Sync was OFF or Sensor FPS was overridden, power-cycle OFF 5+ seconds to take effect).")
+                : L("⚠ 恢复基线时发生读写错误，请重试。", "⚠ Read/write error while restoring baseline. Please retry."),
+                ok ? UiTheme.Accent : UiTheme.Err);
         }
 
         void ExportProfile()

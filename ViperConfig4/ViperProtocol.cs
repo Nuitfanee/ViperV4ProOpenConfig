@@ -667,8 +667,8 @@ namespace ViperConfig4
                 ? new[] { "自动跟随轮询率", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" }
                 : new[] { "Auto (Follow Polling)", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" };
             string rebootTip = (ActivePid == 0x00E5)
-                ? (zh ? "，请拔插一次 USB 线使新帧率与原厂锁相生效" : " — replug USB once to apply with clean stock phase lock")
-                : (zh ? "，请开关一次鼠标底部电源（断电 5 秒重启）使新帧率与原厂锁相生效" : " — power-cycle bottom switch (OFF 5s) to apply with clean stock phase lock");
+                ? (zh ? "，请拔掉 USB 线并将底部开关拨至 OFF 断电 5 秒以上重启后生效" : " — unplug USB and switch bottom power OFF for 5+ seconds to take effect")
+                : (zh ? "，请将鼠标底部电源开关拨至 OFF 断电 5 秒以上重启后生效" : " — switch bottom power OFF for 5+ seconds and turn back ON to take effect");
             detail = string.Format(zh ? "传感器内部帧率已写入板载 {0}（USB 保持 {1} Hz）{2}" : "Sensor FPS saved to Flash: {0} (USB kept at {1} Hz){2}",
                 labels[fpsMode], curHz, rebootTip);
             return ok;
@@ -719,14 +719,14 @@ namespace ViperConfig4
         }
 
         // 纯只读锁相健康检查（3 参数向后兼容入口：期望档位 == 实际档位）
-        public bool CheckLockHealthy(int targetHz, int expectedFps, out string note)
+        public bool CheckLockHealthy(int targetHz, int expectedFps, out string note, bool zh = true)
         {
-            return CheckLockHealthy(targetHz, expectedFps, expectedFps, out note);
+            return CheckLockHealthy(targetHz, expectedFps, expectedFps, out note, zh);
         }
 
         // 纯只读锁相健康检查：严格按「当前实际生效档位 actualActiveFps」判定 healthy，并在日志同时打印期望档位与实际档位。
-        // 绝不在运行中切档重训，避免将锁相相位推入坏窗口；若异常或目标档位需重启生效，仅提示用户断电 5 秒重启。
-        public bool CheckLockHealthy(int targetHz, int desiredFps, int actualActiveFps, out string note)
+        // 绝不在运行中切档重训，避免将锁相相位推入坏窗口；若异常或目标档位需重启生效，仅提示用户断电 5 秒以上重启后生效。
+        public bool CheckLockHealthy(int targetHz, int desiredFps, int actualActiveFps, out string note, bool zh = true)
         {
             note = "";
             if (targetHz <= 0) targetHz = 8000;
@@ -737,7 +737,7 @@ namespace ViperConfig4
             if (!SpiRead(24, 0x40, out b40) || !SpiRead(24, 0x41, out b41) || !SpiRead(24, 0x46, out b46) ||
                 !SpiRead(6, 0x57, out b657) || !SpiRead(6, 0x53, out b653))
             {
-                note = "读取锁相状态失败";
+                note = zh ? "读取锁相状态失败" : "Failed to read phase-lock registers";
                 return false;
             }
             bool healthy = IsLockHealthy(effActual, b40, b41, b46, b657, b653);
@@ -749,15 +749,23 @@ namespace ViperConfig4
                 if (effDesired != effActual)
                 {
                     note = (ActivePid == 0x00E5)
-                        ? string.Format("当前实际 {0} FPS 锁相正常，目标 {1} FPS 请拔插一次 USB 线生效", effActual, effDesired)
-                        : string.Format("当前实际 {0} FPS 锁相正常，目标 {1} FPS 请断电 5 秒重启生效", effActual, effDesired);
+                        ? string.Format(
+                            zh ? "当前实际 {0} FPS 锁相正常，目标 {1} FPS 请拔线并断电 5 秒以上重启后生效"
+                               : "Active {0} FPS lock healthy; unplug USB & power-cycle OFF 5+ seconds for {1} FPS",
+                            effActual, effDesired)
+                        : string.Format(
+                            zh ? "当前实际 {0} FPS 锁相正常，目标 {1} FPS 请断电 5 秒以上重启后生效"
+                               : "Active {0} FPS lock healthy; power-cycle OFF 5+ seconds for {1} FPS",
+                            effActual, effDesired);
                 }
                 return true;
             }
 
             note = (ActivePid == 0x00E5)
-                ? "检测到锁相未对齐，请拔插一次 USB 线以恢复原厂最佳锁相"
-                : "检测到锁相未对齐，请开关一次鼠标底部电源（断电 5 秒重启）以恢复原厂最佳锁相";
+                ? (zh ? "请拔掉 USB 线并将底部开关拨至 OFF 断电 5 秒以上重启后生效（恢复原厂最佳锁相）"
+                      : "Unplug USB and power-cycle OFF for 5+ seconds to take effect (restore stock phase lock)")
+                : (zh ? "请将底部电源开关拨至 OFF 断电 5 秒以上重启后生效（恢复原厂最佳锁相）"
+                      : "Switch bottom power OFF for 5+ seconds and back ON to take effect (restore stock phase lock)");
             return false;
         }
 
@@ -856,13 +864,13 @@ namespace ViperConfig4
                     ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false, cur.PersistFpsOverride);
                 // 2) 写 b24:41 之前先按当前底层档位检查锁相健康（避免在写 0x10 前按 16K 误判健康的 8K 锁相）
                 string baseNote;
-                bool baseLocked = CheckLockHealthy(effectiveHz, oc16k ? 16000 : effectiveHz, effectiveHz, out baseNote);
+                bool baseLocked = CheckLockHealthy(effectiveHz, oc16k ? 16000 : effectiveHz, effectiveHz, out baseNote, zh);
                 if (baseLocked && effectiveHz >= 8000)
                     ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
-                // 3) 写入完成后按最终目标档位做纯只读核验；若原本处于异步态，提示断电 5 秒重启恢复原厂锁相
+                // 3) 写入完成后按最终目标档位做纯只读核验；若原本处于异步态，提示断电 5 秒以上重启后生效
                 int finalFps = (oc16k && effectiveHz >= 8000) ? 16000 : effectiveHz;
                 string lockNote = baseNote;
-                bool lockedNow = baseLocked && CheckLockHealthy(effectiveHz, finalFps, finalFps, out lockNote);
+                bool lockedNow = baseLocked && CheckLockHealthy(effectiveHz, finalFps, finalFps, out lockNote, zh);
                 string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
                                    : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
                 if (!lockedNow)

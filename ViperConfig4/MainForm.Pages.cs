@@ -468,7 +468,7 @@ namespace ViperConfig4
                 Size = new Size(LEFT_COL_W - 32, 16),
                 ForeColor = UiTheme.Dim,
                 Font = new Font("Microsoft YaHei UI", 7.6f),
-                Text = L("选好回报率点右下角「应用」；传感器 FPS 与预设点完即刻写入板载。", "Click Apply for polling rate; Sensor FPS & presets save immediately.")
+                Text = L("选好回报率点右下角「应用」；仅 8K 回报率下可选独立 8K/16K FPS（写入后请断电 5 秒以上重启后生效）。", "Click Apply for polling rate; independent 8K/16K FPS is 8K-only (power-cycle OFF 5+ seconds to take effect).")
             };
             _pnlExpertFpsBlock.Controls.Add(_lblFpsHint);
             _cardFreqHub.Controls.Add(_pnlExpertFpsBlock);

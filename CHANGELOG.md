@@ -4,24 +4,56 @@
 
 ---
 
-## [Unreleased / 兼容 FW v1.09.00] - 2026-12-22（方案 C 可自定义 UI + 三项安全防呆修复）
+## [最新驱动版 · 兼容 FW v1.09.00] - 2026-12-22（全新可自定义暗黑 UI + 三项核心防呆修复）
 
-本分支为**纯驱动端更新**，100% 兼容现有 **`v1.09.00` 固件**（不改动 `tools/PatchBuilderV7.cs`、不改动固件补丁与原厂回滚包 `v1.09.01`，老用户无需重刷固件）。
+> **老用户必读（无需重刷固件）**：本版本为**纯驱动端更新**，**100% 兼容现有的 `v1.09.00` 固件**与 **`v1.09.01` 原厂回滚包**（未改动固件补丁、未改动回滚包）。已经刷过 `v1.09.00` 固件的玩家直接替换新版 `ViperConfig4.exe` 即可使用，无需重刷固件！
 
-### 方案 C 可自定义 UI 重构
-- 全面升级为无边框暗黑竞技驾驶舱 UI（`UiTheme.cs` / `UiControls.cs` / `MainForm.Pages.cs`，共 7 页），新增独立「⚙ 设置」页，支持 PCL2 风格主题色自适应、自定义壁纸（Cover/Contain/Stretch + 缩放/偏移）、5 项透明度滑轨、Windows「提高指针精确度」强关警示与 `%APPDATA%\ViperConfig4\` 桌面零残留存储。
+### 一、全新可自定义暗黑 UI（方案 C · 竞技驾驶舱）与独立「⚙ 设置」页
+- **告别原生白标题栏，全面重绘暗黑无边框界面**：采用无边框暗黑窗体 + 32px 自绘标题栏（支持拖动、贴边分屏与双击最大化）+ 8 方向自由缩放（自动记忆窗口尺寸，多屏最大化不遮挡任务栏）。
+- **7 页清晰导航 + 新手 / 极客一键切换**：左侧 82px 图标导航栏涵盖「性能 / 传感 / 曲线 / 按键 / 实测 / 固件 / ⚙ 设置」7 个页面；新手模式精简聚焦核心参数，极客模式展开全部进阶选项；顶部 Hero 硬件状态栏实时展示固件版本、电量与核心参数，右上角保留经典粉色小猫头头像。
+- **独立「⚙ 设置」页（PCL2 风格主题色自适应 + 壁纸 + 透明度）**：
+  - 支持导入本地图片作为驱动背景壁纸，提供 **填充 (Cover) / 完整 (Contain) / 拉伸 (Stretch)** 3 种比例、**50%–250%** 缩放与 **X/Y 构图偏移**；
+  - 支持 **根据壁纸自动提取高对比度主题色**，另附 8 套精选预设色卡与自定义取色器；
+  - 提供 **壁纸暗化 / 卡片 / 边框 / 选项 / 边框流光染色** 5 项 `0%–100%` 直观透明度滑轨，且采用单帧预合成缓存，守住待机 `0.0% CPU` 零驻留红线。
+- **实用体验升级与桌面零残留**：
+  - 新增 **Windows「提高指针精确度（鼠标加速）」** 检测警告与一键强关开关；
+  - 配置文件、软件宏存档与日志统一迁至 `%APPDATA%\ViperConfig4\`（兼容读取旧 exe 同目录配置，宏为空时不生成空文件），把 `.exe` 放桌面运行也不会弄脏桌面；
+  - 保留全部 V3P / V4P 滑轨参考刻度锚点（点击刻度文字自动吸附），修复无线接收器 3 路 LED 在修改其他设置时被误覆写及下拉框白块闪烁的问题，修复按键页「导入雷云宏 (.xml)」按钮与提示文字的历史重叠问题。
 
-### 三项驱动安全与防呆修复（仅驱动端）
-- **回滚原厂说明与清理防护**：点击「撤销更新 · 回滚原厂」前，若检测到补丁固件在线，自动先调用 `ClearPersistentSensor()` 清空板载 8 字节自定义高级设置槽（失败时弹框由用户决定是否继续）；固件页新增独立「清空板载高级设置」按钮。**注意**：清空与回滚均只清理补丁高级设置槽，**DPI 档位、USB 回报率、LOD 高度、角度、按键映射等雷蛇原厂板载设置将会保留，不会被重置为出厂默认值**。
-- **底部 DPI 键（`0x60`）防无法关机保护**：底部键默认只允许映射到 DPI 类功能（`0x06`），尝试改为非 DPI 功能或保存前均弹出「可能导致鼠标无法关机」风险警告，并在按键页新增「一键恢复底部键默认」按钮（在线时直接单键写回板载 Flash，不覆盖其他 5 个按键）。
-- **低回报率（`< 8000 Hz`）光标突跳防呆与帧同步提示修正**：
-  - 回报率低于 `8000 Hz` 时禁用独立传感器 FPS 覆盖、16K 高频开关及帧同步手动关闭开关；
-  - 帧同步提示明确显示为 **「原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）」**，如实反映原厂 4K/2K/1K 硬件分频锁相特性；
-  - 当回报率低于 `8000 Hz` 且板载存在独立帧率或 16K 覆盖时，点「应用」自动写回「自动跟随」并清 `oc16k`，同时弹窗提示断电 5 秒重启生效；
-  - 错误诊断报告新增 `LOD`、`LockRegs`、`SensorFps` 与 `RateFpsPair` 字段。
-- **移除运行中切档重训 & 避免冗余写入**：
-  - 删除 `EnsureClean8KLock` 及全部 4 处运行中切档重训入口（`ApplySensorFpsOverride` / `ApplyFrameSyncAnd16K` / `RestoreStock8kSensorBaseline` / `ApplySnapshotDelta`），改为纯只读 `CheckLockHealthy`（区分期望档位与实际档位，零误报）并引导用户断电 5 秒重启以保持最佳原厂锁相；
-  - 首页「应用」新增 `dpiChanged` / `lodChanged` 判重（曲线页同步加入 `angleChanged` / `dynChanged` 判重），仅在用户真正修改 DPI 或 LOD 时才下发写入，杜绝无故触发 Class 11 LOD 命令扰动传感器锁相。
+### 二、三项核心安全与防呆修复
+1. **回滚原厂保护与清晰说明**：
+   - 点击「撤销更新 · 回滚原厂」前，若检测到补丁固件在线，驱动会自动先清空补丁写入的板载高级设置槽（防止日后重刷补丁时旧设置静默残留；若因鼠标休眠等原因清空失败，会弹窗由你决定是否继续）；
+   - 「固件与更新」页新增独立 **「清空板载高级设置」** 按钮，四按钮自适应排布不拥挤；
+   - 弹窗与说明均明确告知：**清空高级设置槽与回滚原厂均不会重置雷蛇原厂板载项（DPI 档位、USB 回报率、LOD 高度、角度、按键映射均会保留）**。
+2. **底部 DPI 键（`0x60`）防无法关机保护**：
+   - 因 Viper V4 Pro 原厂固件将底部 DPI 键复用于长按关机，改为非 DPI 功能会导致鼠标无法关机。新版默认锁定底部键仅选 DPI 类功能；试图改为其他类别或保存写入前均会弹出明确「可能导致鼠标无法关机」警示确认；
+   - 按键页新增 **「一键恢复底部键默认」** 按钮，在线时直接单键写回默认 DPI 循环并恢复关机功能，不会覆盖其他 5 个按键的自定义设置（若硬件内已有非 DPI 映射，读取时会自动标红提示）。
+3. **低于 8000 Hz 回报率的光标突跳防护与帧同步提示修正**：
+   - **限制低回报率下开启独立高帧率 / 16K**：当 USB 回报率低于 `8000 Hz`（如 4K / 2K / 1K / 500 / 250 / 125 Hz）时，自动禁用「独立传感器 FPS 覆盖」、「16K 高频扫描」与「帧同步手动关闭」开关，彻底杜绝低回报率强开 8K/16K 引发的光标突跳；
+   - **自动清理历史异常组合**：若你的鼠标之前在低于 8000 Hz 回报率下保存过独立帧率或 16K 覆盖，在驱动点一次「应用」即会自动重置为「自动跟随」并关闭 16K，同时弹窗提醒断电 5 秒以上重启生效；
+   - **修正帧同步提示文案**：低于 8000 Hz 时，帧同步明确显示为 **「原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）」**，如实反映原厂 4K/2K/1K 原本就开启硬件帧同步锁相的事实，不再产生「只有 8K 才有帧同步」的误解；
+   - 错误诊断报告新增 `LOD`、`LockRegs`、`SensorFps` 与 `RateFpsPair` 字段，方便快速定位问题。
+
+### 三、移除运行中自动切档重训（更稳不跳帧）
+- **彻底移除运行中自动切换回报率重训**：经实测排查，驱动在运行中自动来回切换回报率重训传感器锁相，可能导致锁相相位落入异常窗口从而触发瞬移。新版彻底移除了全部运行中切档重训逻辑（包括点选独立 8K/16K FPS、从关闭帧同步切回开启帧同步、恢复原厂基线与撤销/重做），改为**写入板载后统一提示「断电 5 秒以上重启后生效」**，同时在后台改为纯只读锁相健康检查。
+- **减少冗余写入**：首页点「应用」时仅在实际改动 DPI / LOD 后才下发对应命令，避免改死区或回报率时无故重复写入。
+
+---
+
+### English Changelog (Driver-Only Update · 100% Compatible with FW `v1.09.00`)
+
+> **No Firmware Reflash Needed**: This is a **driver-only update** that remains **100% compatible with existing `v1.09.00` firmware** and the `v1.09.01` stock rollback package (no firmware patch or rollback binary changes). Simply replace `ViperConfig4.exe` and run.
+
+- **Brand-New Customizable Dark UI (Plan C · Aero Telemetry) & Dedicated Settings Page**:
+  - Borderless dark window with custom 32px title bar, 8-way resizing, multi-monitor taskbar-safe maximize, and 7-page icon dock navigation (`Performance / Sensor / Curve / Keys & Macros / 8K Lab / Firmware / Settings`) plus Simple / Expert mode toggle.
+  - New **Settings** page featuring custom background wallpaper (`Cover / Contain / Stretch`, `50%–250%` zoom, X/Y offset), adaptive accent color extraction from wallpaper (plus 8 theme presets & custom color picker), and 5 intuitive `0%–100%` opacity sliders (wallpaper dim, card, border, control, accent border glow) backed by single-frame composited caching (`0.0%` idle CPU).
+  - Added Windows **"Enhance Pointer Precision" (mouse acceleration)** warning & one-click disable toggle; migrated config, macros, and logs to `%APPDATA%\ViperConfig4\` for zero desktop clutter; fixed 3-LED dongle unintended overwrite and UI layout overlaps while keeping all V3P/V4P slider preset markers.
+- **Three Core Safety & Usability Fixes**:
+  1. **Stock Rollback Notice & Pre-Clear**: Automatically clears the patched firmware's custom onboard advanced slot before launching the stock rollback updater (with confirmation prompt if clearing fails), adds a dedicated **Clear Adv. Settings** button on the Firmware page, and clearly states that **stock Razer onboard settings (DPI stages, polling rate, LOD, angle, button bindings) are preserved and not factory-reset**.
+  2. **Bottom DPI Button (`0x60`) Power-Off Protection**: Locks the bottom button to DPI actions by default to prevent losing long-press power-off, warns on unlock and again before Flash save, highlights existing non-DPI hardware mappings in red, and adds a one-click **Reset `0x60` Default** button without affecting the other 5 buttons.
+  3. **Sub-8000 Hz Cursor-Jump Guard & Accurate Frame Sync Wording**: Below `8000 Hz` polling rate, independent Sensor FPS override, 16K High-Freq, and manual Frame Sync OFF toggles are disabled; existing sub-8K overrides are automatically reset to Auto-Follow on Apply with a power-cycle prompt; Frame Sync status below 8K now accurately displays **"Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only)"**; diagnostic reports now include `LOD`, `LockRegs`, `SensorFps`, and `RateFpsPair`.
+- **Removed Runtime Polling-Rate Retraining**:
+  - Removed all runtime polling-rate bump retraining paths (independent 8K/16K FPS clicks, re-enabling Frame Sync from async mode, restoring baseline, and Undo/Redo) to prevent shifting the sensor phase lock into bad windows. Changes are saved to onboard Flash and prompt **"power-cycle OFF for 5+ seconds to take effect"**, paired with read-only phase-lock health logging and redundant DPI/LOD write avoidance.
 
 ---
 
