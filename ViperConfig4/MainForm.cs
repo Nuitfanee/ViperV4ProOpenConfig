@@ -147,6 +147,8 @@ namespace ViperConfig4
         TextBox _txtManifestUrl;
         Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp;
         System.Windows.Forms.Timer _hotplugTimer;
+        bool _fpsOverridePendingReboot = false;
+        int _fpsOverridePrevActualFps = 0;
         string _lastDevSignature = "";
         DarkComboBox _cmbReleases;
         TextBox _txtChangelog;
@@ -1344,6 +1346,8 @@ namespace ViperConfig4
                 SetStatus("无法打开设备 HID 接口", UiTheme.Err);
                 return;
             }
+            _fpsOverridePendingReboot = false;
+            _fpsOverridePrevActualFps = 0;
             ReadSnapshotAndBind();
         }
 
@@ -1697,10 +1701,12 @@ namespace ViperConfig4
                         : L("独立FPS恢复跟随:FAIL", "Sensor FPS Auto-reset:FAIL"));
                 }
 
-                if (_selectedRate != _snap.PollingRateHz)
+                bool rateChanged = (_selectedRate != _snap.PollingRateHz);
+                if (rateChanged)
                 {
                     bool ok = _transport.SetPollingRate(_selectedRate);
                     allOk &= ok; log.Add(L("轮询率:", "Polling:") + (ok ? "OK" : "FAIL"));
+                    if (ok) { _fpsOverridePendingReboot = false; _fpsOverridePrevActualFps = 0; }
                 }
                 var stages = new List<DpiStage>();
                 int act = 1;
@@ -1710,11 +1716,34 @@ namespace ViperConfig4
                     ushort ex = (i < _snap.Stages.Count) ? _snap.Stages[i].Extra : (ushort)0;
                     stages.Add(new DpiStage { Index = i + 1, X = (int)_dpiX[i].Value, Y = (int)_dpiY[i].Value, Extra = ex });
                 }
-                bool dok = _transport.SetDpiStages(stages, act);
-                allOk &= dok; log.Add("DPI:" + (dok ? "OK" : "FAIL"));
+                bool dpiChanged = (act != _snap.ActiveStage) || (stages.Count != _snap.Stages.Count);
+                if (!dpiChanged)
+                {
+                    for (int i = 0; i < stages.Count; i++)
+                    {
+                        if (stages[i].X != _snap.Stages[i].X || stages[i].Y != _snap.Stages[i].Y)
+                        {
+                            dpiChanged = true;
+                            break;
+                        }
+                    }
+                }
+                if (dpiChanged)
+                {
+                    bool dok = _transport.SetDpiStages(stages, act);
+                    allOk &= dok; log.Add("DPI:" + (dok ? "OK" : "FAIL"));
+                }
 
-                bool lok = _transport.SetLod(_radLodAsym.Checked, _cmbLodPreset.SelectedIndex, _sldLodLift.Value, _sldLodLand.Value);
-                allOk &= lok; log.Add("LOD:" + (lok ? "OK" : "FAIL"));
+                // LOD 仅在真正改动时才写入，避免每次点「应用」无条件发原厂 Class 11 命令扰动传感器锁相
+                bool wantAsym = _radLodAsym.Checked;
+                bool lodChanged = (wantAsym != _snap.LodAsymmetric) ||
+                    (wantAsym ? (_sldLodLift.Value != _snap.LodLift || _sldLodLand.Value != _snap.LodLand)
+                              : (_cmbLodPreset.SelectedIndex != _snap.LodPreset));
+                if (lodChanged)
+                {
+                    bool lok = _transport.SetLod(wantAsym, _cmbLodPreset.SelectedIndex, _sldLodLift.Value, _sldLodLand.Value);
+                    allOk &= lok; log.Add("LOD:" + (lok ? "OK" : "FAIL"));
+                }
 
                 if ((int)_numSleep.Value != _snap.SleepSeconds)
                 {
@@ -1742,6 +1771,7 @@ namespace ViperConfig4
                         allOk &= ledOk; log.Add("LED:" + (ledOk ? "OK" : "FAIL"));
                     }
                 }
+                bool sensorWriteDone = false;
                 if (_snap.HookActive && !fpsAutoAdjusted)
                 {
                     byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
@@ -1761,6 +1791,7 @@ namespace ViperConfig4
                         (can8kWrite && (fsOn != st.FrameSyncEnabled || oc16k != st.Is16KActive));
                     if (sensorChanged)
                     {
+                        sensorWriteDone = true;
                         if (_snap.Sensor.PersistSupported)
                         {
                             bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, desiredFpsOverride);
@@ -1779,6 +1810,35 @@ namespace ViperConfig4
                         }
                     }
                 }
+
+                // 仅做纯只读锁相健康检查，绝不在运行中切档重训；若改过 LOD 或检测到锁相未对齐，仅提示用户断电 5 秒重启恢复原厂锁相
+                bool touchedSensor = lodChanged || dpiChanged || sensorWriteDone;
+                if (touchedSensor && !fpsResetNeedPowerCycle && _snap.HookActive && _snap.Sensor != null && !_snap.Sensor.PersistFrameSyncOff && _tglFrameSync.Checked)
+                {
+                    int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+                    int desiredFps = ViperTransport.FpsModeToHz(desiredFpsOverride);
+                    if (desiredFps <= 0) desiredFps = (_tglOc16k.Checked && curRate >= 8000) ? 16000 : curRate;
+                    int actualFps;
+                    if (rateChanged)
+                        actualFps = desiredFps;
+                    else if (_fpsOverridePendingReboot)
+                        actualFps = _fpsOverridePrevActualFps > 0 ? _fpsOverridePrevActualFps : curRate;
+                    else if (_snap.Sensor.LiveSpiRead && _snap.Sensor.ActualSensorFps() > 0)
+                        actualFps = _snap.Sensor.ActualSensorFps();
+                    else
+                        actualFps = desiredFps;
+
+                    string lockNote;
+                    bool lockOk = _transport.CheckLockHealthy(curRate, desiredFps, actualFps, out lockNote);
+                    if (!lockOk || lodChanged)
+                    {
+                        log.Add(L("建议断电 5 秒重启鼠标刷新锁相", "Power-cycle mouse (5s) to refresh phase lock"));
+                    }
+                    else if (!string.IsNullOrEmpty(lockNote))
+                    {
+                        log.Add(lockNote);
+                    }
+                }
                 if (fpsResetNeedPowerCycle)
                 {
                     // 弹窗显式提醒断电重启，避免用户在低回报率下带着残留的高帧率运行态继续游戏引发光标突跳
@@ -1792,13 +1852,25 @@ namespace ViperConfig4
             }
             else if (_currentTab == 2)
             {
-                bool aok = _transport.SetRotationAngle(_sldAngle.Value);
-                allOk &= aok; log.Add("角度:" + (aok ? "OK" : "FAIL"));
+                bool angleChanged = (_sldAngle.Value != _snap.RotationAngle);
+                bool dynChanged = (_chkDynEn.Checked != _snap.DynEnabled) ||
+                                  (_cmbDynMode.SelectedIndex != _snap.DynMode) ||
+                                  ((int)_numDynThresh.Value != _snap.DynThreshold);
+                bool curveWrite = (_cmbDynMode.SelectedIndex == 3);
 
-                bool dok = _transport.SetDynSensitivity(_chkDynEn.Checked, _cmbDynMode.SelectedIndex, (int)_numDynThresh.Value);
-                allOk &= dok; log.Add("动态灵敏度:" + (dok ? "OK" : "FAIL"));
+                if (angleChanged)
+                {
+                    bool aok = _transport.SetRotationAngle(_sldAngle.Value);
+                    allOk &= aok; log.Add("角度:" + (aok ? "OK" : "FAIL"));
+                }
 
-                if (_cmbDynMode.SelectedIndex == 3)
+                if (dynChanged)
+                {
+                    bool dok = _transport.SetDynSensitivity(_chkDynEn.Checked, _cmbDynMode.SelectedIndex, (int)_numDynThresh.Value);
+                    allOk &= dok; log.Add("动态灵敏度:" + (dok ? "OK" : "FAIL"));
+                }
+
+                if (curveWrite)
                 {
                     bool cok = _transport.WriteCustomCurve(_curveCanvas.ExportTo250());
                     allOk &= cok; log.Add("自定义曲线:" + (cok ? "OK" : "FAIL"));
@@ -1901,8 +1973,8 @@ namespace ViperConfig4
                 else
                 {
                     _lblFpsHint.Text = actualFps > 0
-                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K 并写入板载断电保留",
-                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (Flash persistent)"), actualFps)
+                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K（写入后请断电 5 秒重启生效）",
+                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (power-cycle 5s to apply)"), actualFps)
                         : L("选好回报率点右下角「应用」；独立 FPS 仅在 8K 回报率下可选。", "Click Apply for polling rate; independent FPS is 8K-only.");
                     _lblFpsHint.ForeColor = UiTheme.Dim;
                 }
@@ -1945,7 +2017,7 @@ namespace ViperConfig4
             _presetBusy = true;
             Cursor = Cursors.WaitCursor;
             var beforeSnap = _snap.Clone();
-            SetStatus(L("正在写入独立传感器内部 FPS 并重新校准模式...", "Applying independent sensor FPS..."), UiTheme.Warn);
+            SetStatus(L("正在将独立传感器内部 FPS 写入板载 Flash...", "Saving independent sensor FPS to Flash..."), UiTheme.Warn);
             Application.DoEvents();
             try
             {
@@ -1959,8 +2031,17 @@ namespace ViperConfig4
                     System.Threading.Thread.Sleep(160);
                     _snap.PollingRateHz = _selectedRate;
                 }
+                int prevActualFps = (_snap.Sensor != null && _snap.Sensor.Valid && _snap.Sensor.ActualSensorFps() > 0)
+                    ? _snap.Sensor.ActualSensorFps()
+                    : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
                 string detail;
                 bool ok = _transport.ApplySensorFpsOverride(_snap, fpsMode, _zh, out detail);
+                if (ok)
+                {
+                    // ApplySensorFpsOverride 仅落盘 Flash，需断电 5 秒重启生效；记录重启前实际档位防 LockCheck 误报
+                    _fpsOverridePendingReboot = true;
+                    _fpsOverridePrevActualFps = prevActualFps;
+                }
                 ReadSnapshotAndBind();
                 if (ok) PushHistory("传感器 FPS", beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? UiTheme.Accent : UiTheme.Err);

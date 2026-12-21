@@ -663,21 +663,14 @@ namespace ViperConfig4
                 return false;
             }
 
-            // 通过切一次邻近轮询率再切回，触发 MCU 重新执行 Mode 分发（不重入互斥锁，安全零死锁）
-            int tmpHz = (curHz == 8000) ? 4000 : ((curHz == 4000) ? 2000 : ((curHz == 2000) ? 1000 : 2000));
-            SetPollingRate(tmpHz);
-            Thread.Sleep(180);
-            ok &= SetPollingRate(curHz);
-            Thread.Sleep(240);
-
             string[] labels = zh
                 ? new[] { "自动跟随轮询率", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" }
                 : new[] { "Auto (Follow Polling)", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" };
-            string wiredTip = (ActivePid == 0x00E5)
-                ? (zh ? "（有线模式若右上实测未变，请拔插一次 USB 线即可生效）" : " (replug USB once if wired display didn't update)")
-                : "";
-            detail = string.Format(zh ? "传感器内部帧率已设为 {0}（USB 保持 {1} Hz · 重启有效）{2}" : "Sensor FPS set to {0} (USB kept at {1} Hz · Reboot persistent){2}",
-                labels[fpsMode], curHz, wiredTip);
+            string rebootTip = (ActivePid == 0x00E5)
+                ? (zh ? "，请拔插一次 USB 线使新帧率与原厂锁相生效" : " — replug USB once to apply with clean stock phase lock")
+                : (zh ? "，请开关一次鼠标底部电源（断电 5 秒重启）使新帧率与原厂锁相生效" : " — power-cycle bottom switch (OFF 5s) to apply with clean stock phase lock");
+            detail = string.Format(zh ? "传感器内部帧率已写入板载 {0}（USB 保持 {1} Hz）{2}" : "Sensor FPS saved to Flash: {0} (USB kept at {1} Hz){2}",
+                labels[fpsMode], curHz, rebootTip);
             return ok;
         }
 
@@ -693,12 +686,9 @@ namespace ViperConfig4
 
         public bool RestoreStock8kSensorBaseline(int curPollingHz = 8000)
         {
-            // 若为 v1.06.00+，必须先清除板载 Flash 持久化标志，防止重训触发 Mode 时再次关闭帧同步
+            // 若为 v1.06.00+，清除板载 Flash 持久化标志，恢复纯原厂基线寄存器（绝不在运行中切档重训）
             bool dummyAct; byte a, b, c, d;
             if (ReadPersistentSensor(out dummyAct, out a, out b, out c, out d)) ClearPersistentSensor();
-            // 若当前处于异步态，自动软重训锁相并保持用户当前轮询率（绝不强行改到 8K）
-            bool dummyRetrained; string dummyNote;
-            EnsureClean8KLock(curPollingHz > 0 ? curPollingHz : 8000, out dummyRetrained, out dummyNote);
             bool ok = true;
             if (curPollingHz >= 8000) ok &= SpiWriteVerified(24, 0x41, 0x11);
             ok &= SpiModifyBits(0, 0x40, 0x80, 0x80); // DisableRest = ON
@@ -709,55 +699,65 @@ namespace ViperConfig4
             return ok;
         }
 
-        // 智能按需重训帧同步锁相：仅当检测到当前处于异步态时触发邻近档软重训，并严格恢复到用户当前轮询率
-        public bool EnsureClean8KLock(out bool retrained, out string note)
+        // 严格按原厂 Mode A–D 反汇编出处核验锁相状态：
+        //   ModeA (8K, 0x08079DE8): b6:53=0x02(9E88), b6:57=0x64(9E9C), b24:46=0x80(9F50), b24:41=0x11(A044, 16K=0x10), b24:40=0x41(A04E)
+        //   ModeB (4K, 0x0807A09C): b6:53=0x02(A13C), b6:57=0x32(A150), b24:46=0x00(A204), b24:41=0x12(A2E2), b24:40=0x41(A2EC)
+        //   ModeC (2K, 0x0807A340): b6:53=0x02(A3E0), b6:57=0x19(A3F4), b24:46=0x00(A4A8), b24:41=0x13(A588), b24:40=0x41(A592)
+        //   ModeD (1K, 0x0807A5E4): b6:53=0x02(A684), b6:57=0x19(A698), b24:46=0x00(A74C), b24:41=0x14(A82C), b24:40=0x41(A836)
+        public static bool IsLockHealthy(int effectiveHz, byte b40, byte b41, byte b46, byte b657, byte b653)
         {
-            return EnsureClean8KLock(8000, out retrained, out note);
+            if (b40 != 0x41 || b653 == 0x01) return false;
+            if (effectiveHz >= 16000)
+                return b41 == 0x10 && b46 == 0x80 && b657 == 0x64;
+            if (effectiveHz >= 8000)
+                return (b41 == 0x11 || b41 == 0x10) && b46 == 0x80 && b657 == 0x64;
+            if (effectiveHz >= 4000)
+                return b41 == 0x12 && b46 == 0x00 && b657 == 0x32;
+            if (effectiveHz >= 2000)
+                return b41 == 0x13 && b46 == 0x00 && b657 == 0x19;
+            return b41 == 0x14 && b46 == 0x00;
         }
 
-        public bool EnsureClean8KLock(int targetHz, out bool retrained, out string note)
+        // 纯只读锁相健康检查（3 参数向后兼容入口：期望档位 == 实际档位）
+        public bool CheckLockHealthy(int targetHz, int expectedFps, out string note)
         {
-            retrained = false;
+            return CheckLockHealthy(targetHz, expectedFps, expectedFps, out note);
+        }
+
+        // 纯只读锁相健康检查：严格按「当前实际生效档位 actualActiveFps」判定 healthy，并在日志同时打印期望档位与实际档位。
+        // 绝不在运行中切档重训，避免将锁相相位推入坏窗口；若异常或目标档位需重启生效，仅提示用户断电 5 秒重启。
+        public bool CheckLockHealthy(int targetHz, int desiredFps, int actualActiveFps, out string note)
+        {
             note = "";
             if (targetHz <= 0) targetHz = 8000;
-            byte b40, b46;
-            if (!SpiRead(24, 0x40, out b40) || !SpiRead(24, 0x46, out b46))
+            int effDesired = (desiredFps > 0) ? desiredFps : targetHz;
+            int effActual = (actualActiveFps > 0) ? actualActiveFps : targetHz;
+
+            byte b40, b41, b46, b657, b653;
+            if (!SpiRead(24, 0x40, out b40) || !SpiRead(24, 0x41, out b41) || !SpiRead(24, 0x46, out b46) ||
+                !SpiRead(6, 0x57, out b657) || !SpiRead(6, 0x53, out b653))
             {
                 note = "读取锁相状态失败";
                 return false;
             }
-            // 原厂反汇编实证：仅 Mode A (8K) 设置 b24:46=0x80；Mode B/C/D (4K/2K/1K) 正常锁相态为 b24:40=0x41, b24:46=0x00
-            bool alreadyLocked = (targetHz >= 8000) ? (b40 == 0x41 && b46 == 0x80) : (b40 == 0x41);
-            if (alreadyLocked)
+            bool healthy = IsLockHealthy(effActual, b40, b41, b46, b657, b653);
+            ErrorReporter.Log("INFO", string.Format(
+                "LockCheck(hz={0}, desiredFps={1}, actualFps={2}): b24:40={3:X2} 41={4:X2} 46={5:X2} b6:57={6:X2} 53={7:X2} healthy={8}",
+                targetHz, effDesired, effActual, b40, b41, b46, b657, b653, healthy));
+            if (healthy)
             {
-                return true; // 锁相完好，绝不触碰轮询率也不写 b24:40=00
-            }
-
-            // 检测到锁相已断开（刚从 ④ 自由异步切出）：通过邻近档 -> targetHz 触发原厂 Mode 重训
-            int tmpHz = (targetHz == 8000) ? 4000 : ((targetHz == 4000) ? 2000 : 4000);
-            for (int attempt = 0; attempt < 2; attempt++)
-            {
-                SetPollingRate(tmpHz);
-                Thread.Sleep(180);
-                SetPollingRate(targetHz);
-                Thread.Sleep(240);
-
-                if (SpiRead(24, 0x40, out b40) && SpiRead(24, 0x46, out b46))
+                if (effDesired != effActual)
                 {
-                    bool okNow = (targetHz >= 8000) ? (b40 == 0x41 && b46 == 0x80) : (b40 == 0x41);
-                    if (okNow)
-                    {
-                        retrained = true;
-                        note = "已自动校准锁相";
-                        return true;
-                    }
+                    note = (ActivePid == 0x00E5)
+                        ? string.Format("当前实际 {0} FPS 锁相正常，目标 {1} FPS 请拔插一次 USB 线生效", effActual, effDesired)
+                        : string.Format("当前实际 {0} FPS 锁相正常，目标 {1} FPS 请断电 5 秒重启生效", effActual, effDesired);
                 }
+                return true;
             }
 
-            if (ActivePid == 0x00E5)
-                note = "USB 有线固件跳过软重训，脱离异步模式请拔插一次 USB 线（无线模式全自动免重启）";
-            else
-                note = "自动重训超时，请开关一次鼠标底部电源恢复锁相";
+            note = (ActivePid == 0x00E5)
+                ? "检测到锁相未对齐，请拔插一次 USB 线以恢复原厂最佳锁相"
+                : "检测到锁相未对齐，请开关一次鼠标底部电源（断电 5 秒重启）以恢复原厂最佳锁相";
             return false;
         }
 
@@ -851,23 +851,26 @@ namespace ViperConfig4
 
             if (frameSyncOn)
             {
-                // 先把 frameSyncOff 清零落盘，再按当前轮询率软重训锁相
+                // 1) 把 frameSyncOff 清零落盘；绝不在运行中强行切档重训
                 if (cur.PersistSupported)
                     ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false, cur.PersistFpsOverride);
-                bool retrained; string note;
-                if (!EnsureClean8KLock(effectiveHz, out retrained, out note))
-                {
-                    detail = note;
-                    return false;
-                }
-                if (effectiveHz >= 8000)
+                // 2) 写 b24:41 之前先按当前底层档位检查锁相健康（避免在写 0x10 前按 16K 误判健康的 8K 锁相）
+                string baseNote;
+                bool baseLocked = CheckLockHealthy(effectiveHz, oc16k ? 16000 : effectiveHz, effectiveHz, out baseNote);
+                if (baseLocked && effectiveHz >= 8000)
                     ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
+                // 3) 写入完成后按最终目标档位做纯只读核验；若原本处于异步态，提示断电 5 秒重启恢复原厂锁相
+                int finalFps = (oc16k && effectiveHz >= 8000) ? 16000 : effectiveHz;
+                string lockNote = baseNote;
+                bool lockedNow = baseLocked && CheckLockHealthy(effectiveHz, finalFps, finalFps, out lockNote);
                 string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
                                    : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
-                if (oc16k)
-                    detail = (retrained ? note + "，" : "") + (zh ? "帧同步已开 · 16K 高频已开启" : "Frame Sync ON · 16K Active") + tail;
+                if (!lockedNow)
+                    detail = (zh ? "帧同步设置已写入板载；" : "Frame Sync saved to Flash; ") + lockNote;
+                else if (oc16k)
+                    detail = (zh ? "帧同步已开 · 16K 高频已开启" : "Frame Sync ON · 16K Active") + tail;
                 else
-                    detail = (retrained ? note + "，" : "") + (zh ? "帧同步已开启（8K 锁相）" : "Frame Sync ON (8K Lock)") + tail;
+                    detail = (zh ? "帧同步已开启（8K 锁相）" : "Frame Sync ON (8K Lock)") + tail;
             }
             else
             {
@@ -960,18 +963,6 @@ namespace ViperConfig4
                 if (sensDiff)
                 {
                     bool ok = true;
-                    // 若目标为锁相态而当前为异步态，先清除 Flash 里的 frameSyncOff 再按目标轮询率软重训锁相
-                    int tgtHz = target.PollingRateHz > 0 ? target.PollingRateHz : (cur.PollingRateHz > 0 ? cur.PollingRateHz : 8000);
-                    if (ts.Reg24_40 == 0x41 && cs.Reg24_40 != 0x41)
-                    {
-                        if (cs.PersistSupported && cs.PersistFrameSyncOff)
-                        {
-                            WritePersistentSensor(cs.DisableRest, cs.AngleSnapping == 1, cs.CpiDownshift,
-                                (byte)cs.DeadzoneRaw, cs.Reg12_4D, cs.Reg24_54, false, false, ts.PersistFpsOverride);
-                        }
-                        bool dummyRet; string dummyNote;
-                        ok &= EnsureClean8KLock(tgtHz, out dummyRet, out dummyNote);
-                    }
                     if (cs.PersistSupported)
                     {
                         if (!ts.PersistActive)

@@ -19,6 +19,9 @@
   - 帧同步提示明确显示为 **「原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）」**，如实反映原厂 4K/2K/1K 硬件分频锁相特性；
   - 当回报率低于 `8000 Hz` 且板载存在独立帧率或 16K 覆盖时，点「应用」自动写回「自动跟随」并清 `oc16k`，同时弹窗提示断电 5 秒重启生效；
   - 错误诊断报告新增 `LOD`、`LockRegs`、`SensorFps` 与 `RateFpsPair` 字段。
+- **移除运行中切档重训 & 避免冗余写入**：
+  - 删除 `EnsureClean8KLock` 及全部 4 处运行中切档重训入口（`ApplySensorFpsOverride` / `ApplyFrameSyncAnd16K` / `RestoreStock8kSensorBaseline` / `ApplySnapshotDelta`），改为纯只读 `CheckLockHealthy`（区分期望档位与实际档位，零误报）并引导用户断电 5 秒重启以保持最佳原厂锁相；
+  - 首页「应用」新增 `dpiChanged` / `lodChanged` 判重（曲线页同步加入 `angleChanged` / `dynChanged` 判重），仅在用户真正修改 DPI 或 LOD 时才下发写入，杜绝无故触发 Class 11 LOD 命令扰动传感器锁相。
 
 ---
 

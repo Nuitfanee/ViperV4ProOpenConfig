@@ -158,6 +158,21 @@ namespace ViperConfig4
                     throw new Exception("Polling < 8K must block independent FPS override");
                 if (!ViperTransport.IsIndependentFpsAllowed(1000, 0) || !ViperTransport.IsIndependentFpsAllowed(4000, 0))
                     throw new Exception("Auto-follow (0) must always be allowed");
+                // 6c. 测试纯只读锁相健康判定 IsLockHealthy (Mode A..D + 16K + 异步失锁)
+                if (!ViperTransport.IsLockHealthy(8000, 0x41, 0x11, 0x80, 0x64, 0x02))
+                    throw new Exception("Mode A 8K healthy check failed");
+                if (!ViperTransport.IsLockHealthy(16000, 0x41, 0x10, 0x80, 0x64, 0x02))
+                    throw new Exception("Mode A 16K healthy check failed");
+                if (ViperTransport.IsLockHealthy(16000, 0x41, 0x11, 0x80, 0x64, 0x02))
+                    throw new Exception("16K must reject 0x11");
+                if (!ViperTransport.IsLockHealthy(4000, 0x41, 0x12, 0x00, 0x32, 0x02))
+                    throw new Exception("Mode B 4K healthy check failed");
+                if (!ViperTransport.IsLockHealthy(2000, 0x41, 0x13, 0x00, 0x19, 0x02))
+                    throw new Exception("Mode C 2K healthy check failed");
+                if (!ViperTransport.IsLockHealthy(1000, 0x41, 0x14, 0x00, 0x19, 0x02))
+                    throw new Exception("Mode D 1K healthy check failed");
+                if (ViperTransport.IsLockHealthy(8000, 0x00, 0x11, 0x00, 0x64, 0x01))
+                    throw new Exception("Async state must report unhealthy");
 
                 // 7. 测试 UI 窗体构建与诊断报告（离线，不访问 HID）
                 using (var f = new MainForm(true, zh))
