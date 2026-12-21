@@ -144,10 +144,28 @@ namespace ViperConfig4
                 }
                 finally { try { System.IO.File.Delete(tmpMf); } catch { } }
 
-                // 7. 测试 UI 窗体构建（离线，不访问 HID）
+                // 6b. 测试底部键 (0x60) DPI 判定与低回报率独立帧率防呆规则
+                if (!ViperTransport.IsDpiButtonRecord(ViperTransport.GetDefaultButtonRecord(0x60)))
+                    throw new Exception("Default 0x60 must be DPI record");
+                if (ViperTransport.IsDpiButtonRecord(ViperTransport.GetDefaultButtonRecord(0x01)))
+                    throw new Exception("Left click must not be DPI record");
+                if (!ViperTransport.IsIndependentFpsAllowed(8000, 3) || !ViperTransport.IsIndependentFpsAllowed(8000, 4))
+                    throw new Exception("8K polling should allow 8K/16K FPS");
+                if (ViperTransport.IsIndependentFpsAllowed(8000, 1) || ViperTransport.IsIndependentFpsAllowed(8000, 2))
+                    throw new Exception("8K polling must block 2K/4K FPS");
+                if (ViperTransport.IsIndependentFpsAllowed(1000, 3) || ViperTransport.IsIndependentFpsAllowed(1000, 4) ||
+                    ViperTransport.IsIndependentFpsAllowed(4000, 3) || ViperTransport.IsIndependentFpsAllowed(4000, 4))
+                    throw new Exception("Polling < 8K must block independent FPS override");
+                if (!ViperTransport.IsIndependentFpsAllowed(1000, 0) || !ViperTransport.IsIndependentFpsAllowed(4000, 0))
+                    throw new Exception("Auto-follow (0) must always be allowed");
+
+                // 7. 测试 UI 窗体构建与诊断报告（离线，不访问 HID）
                 using (var f = new MainForm(true, zh))
                 {
                     f.CreateControl();
+                    string diag = ErrorReporter.BuildDiagnosticBundle("selftest", null);
+                    if (!diag.Contains("RateFpsPair") || !diag.Contains("SensorFps"))
+                        throw new Exception("Diagnostic bundle missing RateFpsPair/SensorFps");
                 }
 
                 Console.WriteLine("SELFTEST PASS ({0})", zh ? "ZH" : "EN");

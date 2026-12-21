@@ -30,6 +30,9 @@ namespace ViperConfig4
         // === 6 键板载定义控件 ===
         ComboBox[] _cmbBtnCat = new ComboBox[6];
         ComboBox[] _cmbBtnAct = new ComboBox[6];
+        CheckBox _chkUnlockDpiBtnRemap;
+        Button _btnResetDpiBtn;
+        Label _lblDpiBtnWarn;
         bool _suppressBtnUi;
 
         // === 软件宏引擎与控件 ===
@@ -153,8 +156,50 @@ namespace ViperConfig4
             ErrorReporter.SetContextProvider(() =>
             {
                 if (_snap == null) return "Device      : <null>";
-                return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nLanguage    : {5}\nTabIndex    : {6}\nMacrosON    : {7} (count={8})",
-                    _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz, _zh ? "zh" : "en", _currentTab, _macroEngine.Enabled, _macroEngine.Macros.Count);
+                string lodInfo = _snap.LodAsymmetric
+                    ? string.Format("Asym (Lift={0}, Land={1})", _snap.LodLift, _snap.LodLand)
+                    : string.Format("Sym (Preset={0})", _snap.LodPreset);
+                string lockRegs = "N/A";
+                string sensorFpsInfo = "N/A";
+                string rateFpsPair = string.Format("USB {0}Hz + Sensor Stock/Unknown", _snap.PollingRateHz);
+                if (_snap.Sensor != null && _snap.Sensor.Valid)
+                {
+                    byte b40 = _snap.Sensor.Reg24_40;
+                    byte b41 = _snap.Sensor.Reg24_41;
+                    byte b46 = _snap.Sensor.Reg24_46;
+                    bool live = _snap.Sensor.LiveSpiRead;
+                    // 打开错误诊断报告时按需直读一次 b24:40/41/46（绝不在待机时轮询，零驻留；加 try/catch 失败则退回缓存值）
+                    if (!_previewMode && _snap.Connected && _snap.HookActive)
+                    {
+                        try
+                        {
+                            byte r40, r41, r46;
+                            if (_transport.SpiRead(24, 0x40, out r40) && _transport.SpiRead(24, 0x41, out r41) && _transport.SpiRead(24, 0x46, out r46))
+                            {
+                                b40 = r40; b41 = r41; b46 = r46; live = true;
+                            }
+                        }
+                        catch { }
+                    }
+                    lockRegs = string.Format("b24:40=0x{0:X2}, b24:41=0x{1:X2}, b24:46=0x{2:X2} ({3})",
+                        b40, b41, b46, live ? "LiveSPI" : "RAM");
+
+                    // Bug ③：诊断报告明确记录 USB 回报率 + 传感器帧率组合（实际 FPS / 持久化覆盖 / 16K / 帧同步 / 低回报率失配标记）
+                    int actFps = _snap.Sensor.ActualSensorFps();
+                    byte rawOv = _snap.Sensor.PersistActive ? _snap.Sensor.PersistFpsOverride : (byte)0;
+                    int ovHz = ViperTransport.FpsModeToHz(rawOv);
+                    string ovTxt = ovHz > 0 ? (ovHz + " FPS") : "Auto";
+                    bool lowPollMismatch = (_snap.PollingRateHz > 0 && _snap.PollingRateHz < 8000) &&
+                                           (rawOv != 0 || _snap.Sensor.PersistOc16K || actFps >= 8000);
+                    sensorFpsInfo = string.Format("actual={0} FPS, persistOverride={1} (raw={2}), oc16k={3}, frameSync={4}",
+                        actFps, ovTxt, rawOv, _snap.Sensor.Is16KActive || _snap.Sensor.PersistOc16K,
+                        _snap.Sensor.PersistFrameSyncOff ? "OFF(persist)" : (_snap.Sensor.FrameSyncEnabled ? "ON" : "OFF(live)"));
+                    rateFpsPair = string.Format("USB {0}Hz + Sensor {1} FPS (persist={2}{3})",
+                        _snap.PollingRateHz, actFps, ovTxt,
+                        lowPollMismatch ? ", WARN:LOW_POLL_HIGH_FPS_MISMATCH" : "");
+                }
+                return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nSensorFps   : {5}\nRateFpsPair : {6}\nLOD         : {7}\nLockRegs    : {8}\nLanguage    : {9}\nTabIndex    : {10}\nMacrosON    : {11} (count={12})",
+                    _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz, sensorFpsInfo, rateFpsPair, lodInfo, lockRegs, _zh ? "zh" : "en", _currentTab, _macroEngine.Enabled, _macroEngine.Macros.Count);
             });
             _macroEngine.LoadFromDefault();
             _macroEngine.StatusChanged += msg =>
@@ -223,9 +268,9 @@ namespace ViperConfig4
             // Card 1: 6 键板载定义
             var cKeys = new CardPanel
             {
-                Location = new Point(0, 0), Size = new Size(CARD_W, 252),
+                Location = new Point(0, 0), Size = new Size(CARD_W, 286),
                 CardTitle = L("6 键板载自定义（断电/换电脑生效）", "6-Button Onboard Remap (Flash Persistent)"),
-                CardSubtitle = L("直接写入 Profile 1 板载 Flash · 至少保留一个左键防锁死", "Writes Profile 1 onboard Flash · Keeps at least one Left Click")
+                CardSubtitle = L("直接写入 Profile 1 板载 Flash · 至少保留一个左键防锁死 · 底部键 0x60 默认限 DPI 类防无法关机", "Writes Profile 1 onboard Flash · Keeps Left Click · Bottom 0x60 DPI-only by default")
             };
             var btnRead = MakeMiniBtn(L("重新读取", "Read"), new Point(CARD_W - 332, 42), 86);
             btnRead.Click += (s, e) => { if (_previewMode) LoadPreviewData(); else ConnectSelectedDevice(); BindButtonsToUi(); };
@@ -263,24 +308,94 @@ namespace ViperConfig4
                 var cbCat = MakeDarkCombo(new Point(x + 128, y + 2), 96);
                 cbCat.Items.AddRange(cats);
                 var cbAct = MakeDarkCombo(new Point(x + 230, y + 2), colW - 236);
-                cbCat.SelectedIndexChanged += (s, e) => { if (!_suppressBtnUi) PopulateActionCombo(idx, cbCat.SelectedIndex, null); };
+                cbCat.SelectedIndexChanged += (s, e) => {
+                    if (_suppressBtnUi) return;
+                    // Bug ②：底部键 (0x60, idx==5) 同时承担长按关机功能，默认只允许 DPI 类 (cat==1)；
+                    // 若用户试图在未解锁状态下改为其他类别，弹明确警告确认后再放行
+                    if (idx == 5 && cbCat.SelectedIndex != 1 && (_chkUnlockDpiBtnRemap == null || !_chkUnlockDpiBtnRemap.Checked))
+                    {
+                        var ans = MessageBox.Show(this,
+                            L("⚠ 警告：底部 DPI 键 (0x60) 在原厂固件中同时负责长按关机。\n\n将它改为非 DPI 类功能「可能导致鼠标无法关机」！\n\n确认要解锁并改为其他功能吗？（随时可点击下方「一键恢复底部键默认」还原）",
+                              "⚠ Warning: The bottom DPI button (0x60) also controls long-press power-off in stock firmware.\n\nRemapping it to a non-DPI function MAY PREVENT POWERING OFF THE MOUSE!\n\nUnlock non-DPI mapping anyway? (You can restore default with one click below.)"),
+                            L("底部键 (0x60) 关机风险警告", "Bottom Button (0x60) Power-Off Warning"),
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                        if (ans != DialogResult.Yes)
+                        {
+                            _suppressBtnUi = true;
+                            try { cbCat.SelectedIndex = 1; PopulateActionCombo(5, 1, ViperTransport.GetDefaultButtonRecord(0x60)); }
+                            finally { _suppressBtnUi = false; }
+                            UpdateBottomDpiBtnWarningUi();
+                            return;
+                        }
+                        if (_chkUnlockDpiBtnRemap != null)
+                        {
+                            _suppressBtnUi = true;
+                            try { _chkUnlockDpiBtnRemap.Checked = true; }
+                            finally { _suppressBtnUi = false; }
+                        }
+                    }
+                    PopulateActionCombo(idx, cbCat.SelectedIndex, null);
+                    if (idx == 5) UpdateBottomDpiBtnWarningUi();
+                };
                 _cmbBtnCat[i] = cbCat;
                 _cmbBtnAct[i] = cbAct;
                 cKeys.Controls.AddRange(new Control[] { cbCat, cbAct });
             }
-            cKeys.Controls.Add(new Label
+
+            // Bug ②：底部键 (0x60) 防无法关机保护行（默认仅 DPI 类 + 显式解锁警告 + 一键恢复底部键默认）
+            _chkUnlockDpiBtnRemap = new CheckBox
             {
-                Text = L("提示：如需将中键/侧键绑定下方软件宏，请保持对应按键为默认「中键 / 侧键后退 / 侧键前进」，勿改为禁用。",
-                         "Tip: Keep Middle/Side buttons on default mouse codes when binding software macros below."),
-                Location = new Point(16, 228), Size = new Size(CARD_W - 32, 18),
+                Text = L("允许底部键 (0x60) 改为非 DPI 功能（警告：可能导致无法关机）", "Allow non-DPI remap for bottom 0x60 (Warn: may disable power-off)"),
+                Location = new Point(16, 228), AutoSize = true, Checked = false,
+                ForeColor = C_AMBER, Font = new Font("Microsoft YaHei UI", 8.1f, FontStyle.Bold)
+            };
+            _chkUnlockDpiBtnRemap.CheckedChanged += (s, e) => {
+                if (_suppressBtnUi) return;
+                if (_chkUnlockDpiBtnRemap.Checked)
+                {
+                    var ans = MessageBox.Show(this,
+                        L("⚠ 警告：将底部键 (0x60) 改为非 DPI 功能可能导致鼠标无法长按关机（原厂固件限制）。\n\n确认要解锁非 DPI 选项吗？",
+                          "⚠ Warning: Remapping bottom button (0x60) to a non-DPI action may prevent powering off the mouse.\n\nUnlock non-DPI actions?"),
+                        L("底部键 (0x60) 关机风险警告", "Bottom Button (0x60) Power-Off Warning"),
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (ans != DialogResult.Yes)
+                    {
+                        _suppressBtnUi = true;
+                        try { _chkUnlockDpiBtnRemap.Checked = false; }
+                        finally { _suppressBtnUi = false; }
+                    }
+                }
+                else if (_cmbBtnCat[5] != null && _cmbBtnCat[5].SelectedIndex != 1)
+                {
+                    // 重新加锁时自动把底部键草稿归位为默认 DPI 循环
+                    _suppressBtnUi = true;
+                    try { _cmbBtnCat[5].SelectedIndex = 1; PopulateActionCombo(5, 1, ViperTransport.GetDefaultButtonRecord(0x60)); }
+                    finally { _suppressBtnUi = false; }
+                }
+                UpdateBottomDpiBtnWarningUi();
+            };
+
+            _btnResetDpiBtn = MakeMiniBtn(L("一键恢复底部键默认", "Reset 0x60 Default"), new Point(CARD_W - 180, 224), 164);
+            _btnResetDpiBtn.Height = 26;
+            _btnResetDpiBtn.BackColor = UiTheme.WarnSoft;
+            _btnResetDpiBtn.ForeColor = UiTheme.Warn;
+            _btnResetDpiBtn.FlatAppearance.BorderColor = UiTheme.Warn;
+            _btnResetDpiBtn.Click += (s, e) => ResetBottomDpiButtonToDefault();
+
+            _lblDpiBtnWarn = new Label
+            {
+                Text = L("提示：底部键 (0x60) 默认仅限 DPI 类功能以保障正常关机；软件宏绑定中键/侧键时请保持默认鼠标码。",
+                         "Tip: Bottom 0x60 is limited to DPI functions by default to keep power-off working; keep default mouse codes for macros."),
+                Location = new Point(16, 256), Size = new Size(CARD_W - 32, 20),
                 ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.8f)
-            });
+            };
+            cKeys.Controls.AddRange(new Control[] { _chkUnlockDpiBtnRemap, _btnResetDpiBtn, _lblDpiBtnWarn });
             p.Controls.Add(cKeys);
 
             // Card 2: 基础 + 高级软件宏
             var cMac = new CardPanel
             {
-                Location = new Point(0, 264), Size = new Size(CARD_W, 456),
+                Location = new Point(0, 298), Size = new Size(CARD_W, 456),
                 CardTitle = L("基础 + 高级软件宏（驱动端 · 支持托盘运行）", "Basic & Advanced Macros (Software · Tray Mode)"),
                 CardSubtitle = L("支持录制/编辑/随机抖动 · 按 Pause 急停 · 8K FPS 竞技建议关闭总开关以保零钩子延迟",
                                  "Record/edit/jitter · Pause to stop · Keep OFF during 8K FPS play for zero hook overhead")
@@ -469,9 +584,70 @@ namespace ViperConfig4
                     else if (rec[0] == 0x00 || rec[0] == 0x0D) cat = 4;
                     _cmbBtnCat[i].SelectedIndex = cat;
                     PopulateActionCombo(i, cat, rec);
+                    if (i == 5 && _chkUnlockDpiBtnRemap != null)
+                    {
+                        // 若鼠标硬件里原本就写着非 DPI 功能，勾选解锁以如实展示并标红警示
+                        _chkUnlockDpiBtnRemap.Checked = !ViperTransport.IsDpiButtonRecord(rec);
+                    }
                 }
             }
             finally { _suppressBtnUi = false; }
+            UpdateBottomDpiBtnWarningUi();
+        }
+
+        void UpdateBottomDpiBtnWarningUi()
+        {
+            if (_lblDpiBtnWarn == null || _cmbBtnCat[5] == null) return;
+            bool nonDpi = (_cmbBtnCat[5].SelectedIndex != 1);
+            if (nonDpi)
+            {
+                _lblDpiBtnWarn.Text = L(
+                    "⚠ 警告：底部键 (0x60) 当前为非 DPI 映射，写入后可能导致鼠标无法长按关机！随时可点右侧「一键恢复底部键默认」还原。",
+                    "⚠ WARNING: Bottom button (0x60) is set to a non-DPI action and may prevent powering off! Click 'Reset 0x60 Default' to restore.");
+                _lblDpiBtnWarn.ForeColor = C_ERR;
+            }
+            else
+            {
+                _lblDpiBtnWarn.Text = L(
+                    "提示：底部键 (0x60) 默认仅限 DPI 类功能以保障正常关机；软件宏绑定中键/侧键时请保持默认鼠标码。",
+                    "Tip: Bottom 0x60 is limited to DPI functions by default to keep power-off working; keep default mouse codes for macros.");
+                _lblDpiBtnWarn.ForeColor = C_MUTED;
+            }
+        }
+
+        // Bug ②：一键恢复底部键 (0x60) 为原厂默认 DPI 循环（在线时直接单键写回板载，不动其他 5 键）
+        void ResetBottomDpiButtonToDefault()
+        {
+            byte[] defRec = ViperTransport.GetDefaultButtonRecord(0x60);
+            _suppressBtnUi = true;
+            try
+            {
+                if (_chkUnlockDpiBtnRemap != null) _chkUnlockDpiBtnRemap.Checked = false;
+                if (_cmbBtnCat[5] != null) _cmbBtnCat[5].SelectedIndex = 1;
+                PopulateActionCombo(5, 1, defRec);
+            }
+            finally { _suppressBtnUi = false; }
+            UpdateBottomDpiBtnWarningUi();
+
+            if (!_previewMode && _transport != null && _snap != null && _snap.Connected)
+            {
+                if (_transport.SetButtonRecord(0x60, 0, defRec, true))
+                {
+                    ErrorReporter.Log("INFO", "Bottom button 0x60 reset to default DPI cycle (06 01 06): OK");
+                    ConnectSelectedDevice();
+                    BindButtonsToUi();
+                    SetStatus(L("✓ 底部键 (0x60) 已一键恢复默认（DPI 循环 / 正常关机）并写入板载 Flash！", "✓ Bottom button (0x60) restored to default DPI Cycle & saved to Flash!"), C_ACCENT);
+                }
+                else
+                {
+                    ErrorReporter.Log("WARN", "Bottom button 0x60 reset write failed");
+                    SetStatus(L("⚠ 已重置界面上的底部键草稿，但写入鼠标失败，请检查连接后重试。", "⚠ UI reset to default, but writing 0x60 to mouse failed. Check connection."), C_ERR);
+                }
+            }
+            else
+            {
+                SetStatus(L("✓ 已将底部键 (0x60) 恢复为默认 DPI 循环（连接鼠标后可一键写入板载）。", "✓ Bottom button (0x60) reset to default DPI Cycle (connect mouse to write)."), C_CYAN);
+            }
         }
 
         void ResetSixButtonsToDefaultUi()
@@ -479,6 +655,7 @@ namespace ViperConfig4
             _suppressBtnUi = true;
             try
             {
+                if (_chkUnlockDpiBtnRemap != null) _chkUnlockDpiBtnRemap.Checked = false;
                 for (int i = 0; i < 6; i++)
                 {
                     byte[] rec = ViperTransport.GetDefaultButtonRecord(ViperTransport.SixButtonIds[i]);
@@ -488,6 +665,7 @@ namespace ViperConfig4
                 }
             }
             finally { _suppressBtnUi = false; }
+            UpdateBottomDpiBtnWarningUi();
             SetStatus(L("已恢复 6 键默认草稿，点击「写入板载 Flash」生效。", "Defaults loaded. Click Save to Flash to apply."), C_CYAN);
         }
 
@@ -505,6 +683,16 @@ namespace ViperConfig4
                 MessageBox.Show(L("为防止鼠标无法点击，至少需要保留一个「鼠标左键」！", "At least one button must remain mapped to Left Click."),
                     "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
+            }
+            // Bug ②：写入前若底部键 (0x60) 不是 DPI 类，二次强警告确认
+            if (!ViperTransport.IsDpiButtonRecord(recs[5]))
+            {
+                var confirm = MessageBox.Show(this,
+                    L("⚠ 二次确认：底部键 (0x60) 即将被写入非 DPI 功能，这「可能导致鼠标无法长按关机」（原厂固件限制）。\n\n确定要写入板载 Flash 吗？（可随时点「一键恢复底部键默认」恢复）",
+                      "⚠ Final Confirmation: Bottom button (0x60) is mapped to a non-DPI function, which MAY PREVENT POWERING OFF the mouse.\n\nWrite to onboard Flash anyway?"),
+                    L("底部键 (0x60) 关机风险确认", "Confirm Bottom Button (0x60) Remap"),
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                if (confirm != DialogResult.Yes) return;
             }
             if (_previewMode || _transport == null || !_snap.Connected)
             {

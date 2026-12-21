@@ -603,6 +603,17 @@ namespace ViperConfig4
             }
         }
 
+        // Bug ③ 驱动层约束：独立传感器帧率（fpsMode != 0）仅在 USB 回报率等于 8000 Hz 时允许设置；
+        // 低回报率（< 8000 Hz）下强行将传感器切入高帧率 Mode A（8K/16K）会造成时钟/锁相周期失配与光标突跳，
+        // 因此回报率低于 8K 时只允许 0（自动跟随），且 8K 下不允许倒挂选择低于 8K 的帧率。
+        public static bool IsIndependentFpsAllowed(int pollingRateHz, byte fpsMode)
+        {
+            if (fpsMode == 0) return true;
+            if (pollingRateHz < 8000) return false;
+            int targetFps = FpsModeToHz(fpsMode);
+            return targetFps >= pollingRateHz;
+        }
+
         // 独立设置传感器内部帧率 (v1.07.00+): 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
         public bool ApplySensorFpsOverride(DeviceSnapshot snap, byte fpsMode, bool zh, out string detail)
         {
@@ -614,15 +625,25 @@ namespace ViperConfig4
                 detail = zh ? "需要刷入 v1.07.00+ 固件才支持独立调节传感器内部 FPS" : "v1.07.00+ firmware required for independent sensor FPS";
                 return false;
             }
-            // 防呆硬约束：传感器内部 FPS 必须 >= 当前 USB 轮询率，绝不允许倒挂导致丢帧乱跳！
+            // 防呆硬约束：独立帧率仅在 8000 Hz 回报率下可选，且传感器 FPS 不得低于 USB 轮询率
             int curHz = snap.PollingRateHz > 0 ? snap.PollingRateHz : 1000;
             int targetFps = FpsModeToHz(fpsMode);
-            if (targetFps > 0 && targetFps < curHz)
+            if (!IsIndependentFpsAllowed(curHz, fpsMode))
             {
-                detail = string.Format(
-                    zh ? "防呆拦截：传感器帧率 ({0} FPS) 不能低于当前 USB 轮询率 ({1} Hz)，请先调低 USB 轮询率或选更高 FPS！"
-                       : "Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!",
-                    targetFps, curHz);
+                if (curHz < 8000 && fpsMode != 0)
+                {
+                    detail = string.Format(
+                        zh ? "防呆拦截：独立传感器 FPS 仅支持在 8000 Hz 回报率下启用（当前 {0} Hz 须保持「自动跟随」以防低回报率突跳）。"
+                           : "Blocked: Independent Sensor FPS is only supported at 8000 Hz polling (keep Auto-Follow at {0} Hz).",
+                        curHz);
+                }
+                else
+                {
+                    detail = string.Format(
+                        zh ? "防呆拦截：传感器帧率 ({0} FPS) 不能低于当前 USB 轮询率 ({1} Hz)，请先调低 USB 轮询率或选更高 FPS！"
+                           : "Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!",
+                        targetFps, curHz);
+                }
                 return false;
             }
             bool disRest = cur.Valid ? cur.DisableRest : true;
@@ -1429,6 +1450,12 @@ namespace ViperConfig4
             if (buttonId == 0x60) return new byte[] { 0x06, 0x01, 0x06, 0, 0, 0, 0 }; // 底部 DPI 键：循环
             if (IsValidButtonId(buttonId)) return new byte[] { 0x01, 0x01, buttonId, 0, 0, 0, 0 };
             return new byte[] { 0x00, 0x00, 0x00, 0, 0, 0, 0 };
+        }
+
+        // Bug ②：判断按键动作记录是否属于 DPI 类功能（action type == 0x06），用于保护底部键 0x60 的关机功能
+        public static bool IsDpiButtonRecord(byte[] rec)
+        {
+            return rec != null && rec.Length >= 1 && rec[0] == 0x06;
         }
 
         public static bool HasLeftClickBinding(byte[] buttonIds, byte[][] records)

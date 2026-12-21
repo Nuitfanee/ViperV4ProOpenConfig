@@ -145,7 +145,7 @@ namespace ViperConfig4
         // Page 5: 固件与更新中心
         Label _lblFwCurBig, _lblFwDongle, _lblFwConnHint, _lblFwCheckResult, _lblFwSha;
         TextBox _txtManifestUrl;
-        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnCleanTemp;
+        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp;
         System.Windows.Forms.Timer _hotplugTimer;
         string _lastDevSignature = "";
         DarkComboBox _cmbReleases;
@@ -701,27 +701,129 @@ namespace ViperConfig4
 
         void RunRollbackToStock()
         {
-            if (_previewMode) { SetStatus("离线预览模式下不执行回滚。", UiTheme.Warn); return; }
+            if (_previewMode) { SetStatus(L("离线预览模式下不执行回滚。", "Rollback is disabled in preview mode."), UiTheme.Warn); return; }
             if (_manifest == null || _manifest.Rollback == null)
             {
-                SetStatus("未找到原厂回滚包配置（firmware_manifest.json）。", UiTheme.Err);
+                SetStatus(L("未找到原厂回滚包配置（firmware_manifest.json）。", "Stock rollback entry not found in firmware_manifest.json."), UiTheme.Err);
                 return;
             }
             var rb = _manifest.Rollback;
             if (_snap.Connected && _snap.Pid == 0x00E6)
             {
-                if (MessageBox.Show("当前为无线连接 (00E6)。撤销更新/回滚原厂固件请先插上 USB 数据线直连鼠标 (00E5)。\n\n确认已插好 USB 线并继续吗？",
-                    "请先切换 USB 有线连接", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                if (MessageBox.Show(L(
+                        "当前为无线连接 (00E6)。撤销更新/回滚原厂固件请先插上 USB 数据线直连鼠标 (00E5)。\n\n确认已插好 USB 线并继续吗？",
+                        "Wireless dongle (00E6) detected. Connect the mouse via USB cable (00E5) before rolling back.\n\nContinue anyway?"),
+                    L("请先切换 USB 有线连接", "Switch to USB Wired Connection"),
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
             string notes = string.Join("\n• ", rb.Notes);
-            if (MessageBox.Show(string.Format("确认「撤销更新」并将鼠标无损回滚至原厂固件 v{0}？\n\n说明：\n• {1}\n\n回滚后将恢复纯原厂固件（不再包含 Livehook 补丁），以后随时可重新升级。", rb.Version, notes),
-                "确认撤销更新（回滚原厂）", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            if (MessageBox.Show(string.Format(L(
+                    "确认「撤销更新」并将鼠标无损回滚至原厂固件 v{0}？\n\n" +
+                    "说明：\n• {1}\n\n" +
+                    "【板载设置保留与清理说明】\n" +
+                    "• 若当前补丁固件在线，启动回滚前会自动清空补丁的板载 8 字节高级设置槽（死区 / 落地平滑 / 帧同步 / 16K / 独立 FPS），防止残留影响后续重刷；\n" +
+                    "• DPI 档位、USB 回报率、LOD 高度、角度、按键映射等雷蛇原厂板载设置将会保留，不会被重置为出厂默认值；\n" +
+                    "• 回滚完成后建议拔线并将鼠标底部开关拨至 OFF 断电 5 秒重启。",
+                    "Confirm rollback to stock Razer firmware v{0}?\n\n" +
+                    "Notes:\n• {1}\n\n" +
+                    "[Onboard Settings Notice]\n" +
+                    "• If patched firmware is online, the 8-byte custom advanced slot (deadzone / landing / Frame Sync / 16K / Sensor FPS) will be cleared before launching the rollback updater.\n" +
+                    "• Stock Razer onboard settings (DPI stages, polling rate, LOD, rotation angle, button bindings) are PRESERVED and will not be factory-reset.\n" +
+                    "• After flashing, unplug USB and power-cycle the bottom switch (OFF for 5s)."),
+                    rb.Version, notes),
+                L("确认撤销更新（回滚原厂）", "Confirm Stock Rollback"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            // Bug ①：回滚原厂前，若补丁固件在线，先清空板载 8 字节持久化槽；失败时弹框让用户决定是否继续
+            // TODO: 后续按需补充「写回雷蛇出厂值」（重置 DPI / 回报率 / LOD / 角度 / 动态灵敏度）选项，本轮保留原厂项不自动覆盖。
+            bool patchOnline = _snap != null && _snap.Connected && (_snap.HookActive || (_snap.Sensor != null && _snap.Sensor.PersistSupported));
+            if (patchOnline)
+            {
+                bool cleared = false;
+                try { cleared = _transport.ClearPersistentSensor(); }
+                catch (Exception ex) { ErrorReporter.LogError("Rollback ClearPersistentSensor", ex); }
+
+                if (cleared)
+                {
+                    ErrorReporter.Log("INFO", "Rollback pre-clear persistent sensor slot: OK");
+                    SetStatus(L("✓ 回滚前已清空板载高级设置槽，正在启动原厂回滚更新器...", "✓ Cleared onboard advanced slot; launching stock rollback updater..."), UiTheme.Accent);
+                }
+                else
+                {
+                    ErrorReporter.Log("WARN", "Rollback pre-clear persistent sensor slot: FAIL");
+                    var cont = MessageBox.Show(L(
+                            "清空板载 8 字节高级设置槽失败（可能鼠标处于休眠、未接有线或通道通信异常）。\n\n" +
+                            "直接刷回原厂固件后，原厂不会读取该自定义槽，但如果以后再次刷回补丁固件，旧的死区/16K/帧率覆盖设置可能会残留生效。\n\n" +
+                            "是否仍要继续启动原厂回滚更新器？（选「否」可先检查连接或点击「清空板载高级设置」重试）",
+                            "Failed to clear the 8-byte custom persistent slot before rollback (mouse may be sleeping or disconnected).\n\n" +
+                            "Stock firmware ignores this slot, but old deadzone/16K/FPS settings may re-activate if you flash patched firmware again later.\n\n" +
+                            "Continue launching the stock rollback updater anyway?"),
+                        L("清空板载高级设置失败", "Failed to Clear Onboard Advanced Slot"),
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (cont != DialogResult.Yes)
+                    {
+                        SetStatus(L("已取消回滚：请检查鼠标有线连接后重试清空板载高级设置。", "Rollback cancelled: check connection and retry clearing advanced settings."), UiTheme.Warn);
+                        return;
+                    }
+                }
+            }
 
             string err;
             if (FirmwareManager.LaunchUpdaterElevated(rb, out err))
-                SetStatus("✓ 已校验 SHA-256 并启动原厂回滚更新器，完成后点击「刷新」将显示原厂 v1.04.01。", UiTheme.Warn);
+                SetStatus(L("✓ 已校验 SHA-256 并启动原厂回滚更新器，刷完建议断电 5 秒重启后再点「刷新」。", "✓ SHA-256 verified and stock rollback updater launched. Power-cycle 5s after flashing."), UiTheme.Warn);
             else
                 SetStatus("✗ " + err, UiTheme.Err);
+        }
+
+        // Bug ①：固件页独立「清空板载高级设置」按钮，仅清补丁 8 字节持久化槽，保留原厂 DPI / 回报率 / LOD
+        void RunClearPersistentSensor()
+        {
+            if (_previewMode)
+            {
+                SetStatus(L("离线预览模式下不执行板载写入。", "Disabled in preview mode."), UiTheme.Warn);
+                return;
+            }
+            if (_snap == null || !_snap.Connected)
+            {
+                SetStatus(L("未检测到在线鼠标，请先连接鼠标并点击「刷新」。", "No online mouse detected. Connect and click Scan first."), UiTheme.Warn);
+                return;
+            }
+            if (!_snap.HookActive && (_snap.Sensor == null || !_snap.Sensor.PersistSupported))
+            {
+                MessageBox.Show(L(
+                        "当前鼠标运行的是原厂固件或不支持板载持久化槽的旧版固件，无需清空自定义高级设置槽。",
+                        "Current device is running stock firmware (no custom persistent advanced slot to clear)."),
+                    "ViperConfig 4", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (MessageBox.Show(L(
+                    "确认清空补丁写入的板载高级设置槽（死区 / 落地平滑 / 帧同步 / 16K / 独立传感器 FPS）？\n\n" +
+                    "• 本操作会清除自定义持久槽，让传感器恢复原厂开机默认策略；\n" +
+                    "• DPI 档位、USB 回报率、LOD 高度、角度、按键映射等雷蛇原厂设置将会保留，不会被重置；\n" +
+                    "• 清空完成后请拔线并拨动底部开关断电 5 秒重启以彻底生效。",
+                    "Clear the custom onboard advanced settings slot (deadzone / landing / Frame Sync / 16K / Sensor FPS)?\n\n" +
+                    "• Restores sensor boot behavior to stock defaults.\n" +
+                    "• Stock Razer settings (DPI, polling rate, LOD, angle, buttons) are preserved.\n" +
+                    "• Unplug USB and power-cycle the bottom switch (OFF for 5s) afterward."),
+                L("确认清空板载高级设置", "Confirm Clear Onboard Advanced Settings"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            // TODO: 后续按需补充「写回雷蛇出厂值」（重置 DPI / 回报率 / LOD 等原厂项）选项，本轮仅清补丁高级设置槽。
+            bool ok = false;
+            try { ok = _transport.ClearPersistentSensor(); }
+            catch (Exception ex) { ErrorReporter.LogError("RunClearPersistentSensor", ex); }
+
+            if (ok)
+            {
+                ErrorReporter.Log("INFO", "Firmware page manual ClearPersistentSensor: OK");
+                ReadSnapshotAndBind();
+                SetStatus(L("✓ 已清空板载高级设置槽（原厂 DPI / 回报率 / LOD 已保留），请拔线断电 5 秒重启生效。", "✓ Cleared onboard advanced slot (DPI/polling/LOD preserved). Power-cycle 5s to take effect."), UiTheme.Accent);
+            }
+            else
+            {
+                ErrorReporter.Log("WARN", "Firmware page manual ClearPersistentSensor: FAIL");
+                SetStatus(L("✗ 清空板载高级设置失败，请唤醒鼠标或改用 USB 有线连接后重试。", "✗ Failed clearing onboard advanced slot. Wake mouse or connect via USB and retry."), UiTheme.Err);
+            }
         }
 
         public void SelectTabForCapture(int idx)
@@ -1458,26 +1560,7 @@ namespace ViperConfig4
                 if (hookOn)
                 {
                     int actFps = t.ActualSensorFps();
-                    bool can8kSync = (_snap.PollingRateHz >= 8000) || (actFps >= 8000);
-                    bool fsOn = t.FrameSyncEnabled;
-                    bool ocOn = can8kSync && t.Is16KActive && fsOn;
-                    _tglFrameSync.SetCheckedSilent(fsOn);
-                    _tglOc16k.SetCheckedSilent(ocOn);
-                    _tglFrameSync.Enabled = can8kSync;
-                    _tglOc16k.Enabled = can8kSync && fsOn;
-                    if (!can8kSync)
-                    {
-                        _lblFsPersist.Text = L("仅 8K 帧率下可开关", "8K FPS only");
-                        _lbl16kPersist.Text = L("仅 8K 帧率下可用", "8K FPS only");
-                    }
-                    else
-                    {
-                        _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
-                                                  : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
-                        _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
-                                                    : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("● 当前为 8K 帧率", "● Active: 8K"))
-                                                            : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
-                    }
+                    UpdateFrameSyncControlsState();
 
                     _chkDisableRest.Checked = t.DisableRest;
                     _chkAngleSnap.Checked = (t.AngleSnapping == 1);
@@ -1501,9 +1584,6 @@ namespace ViperConfig4
                     _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
                     HighlightFpsButtons(hookOn && isV7, actFps);
                     _lblFpsCompare.Text = string.Format(L("实时：USB {0}Hz → 传感器 {1} FPS", "Live: USB {0}Hz → {1} FPS"), _snap.PollingRateHz, actFps);
-                    _lblFpsHint.Text = string.Format(
-                        L("当前传感器实测 {0} FPS · 点击上方任意档位即刻锁定并写入板载断电保留",
-                          "Live Sensor: {0} FPS · Click any rate above to lock & persist in Flash"), actFps);
                 }
                 else
                 {
@@ -1587,21 +1667,34 @@ namespace ViperConfig4
             {
                 byte desiredFpsOverride = _snap.Sensor.PersistFpsOverride;
                 bool fpsAutoAdjusted = false;
-                if (_snap.HookActive && _snap.Sensor.PersistSupported && desiredFpsOverride != 0)
+                bool fpsResetNeedPowerCycle = false;
+                // Bug ③：不仅纠正「帧率低于回报率」，只要目标 USB 回报率 < 8000 Hz 且板载存在独立帧率或 16K 覆盖，
+                // 均自动改回 0（自动跟随）并清除 oc16k，随后提示用户断电 5 秒重启让原厂低回报率模式干净生效。
+                bool needResetFps = false;
+                if (_snap.HookActive && _snap.Sensor.PersistSupported)
                 {
-                    int ovHz = ViperTransport.FpsModeToHz(desiredFpsOverride);
-                    if (ovHz > 0 && ovHz < _selectedRate)
-                    {
-                        desiredFpsOverride = 0;
-                        fpsAutoAdjusted = true;
-                        byte dz0 = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
-                        byte la0, lb0;
-                        LandingSliderToRegs(_sldLanding.Value, out la0, out lb0);
-                        bool fs0 = _tglFrameSync.Checked;
-                        bool oc0 = fs0 && _tglOc16k.Checked;
-                        _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz0, la0, lb0, oc0, !fs0, 0);
-                        log.Add(L("FPS防呆:已自动恢复跟随", "FPS-Guard:Auto"));
-                    }
+                    if (_selectedRate < 8000 && (desiredFpsOverride != 0 || _snap.Sensor.PersistOc16K))
+                        needResetFps = true;
+                    else if (desiredFpsOverride != 0 && !ViperTransport.IsIndependentFpsAllowed(_selectedRate, desiredFpsOverride))
+                        needResetFps = true;
+                }
+                if (needResetFps)
+                {
+                    desiredFpsOverride = 0;
+                    fpsAutoAdjusted = true;
+                    fpsResetNeedPowerCycle = true;
+                    byte dz0 = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
+                    byte la0, lb0;
+                    LandingSliderToRegs(_sldLanding.Value, out la0, out lb0);
+                    bool fsOff0 = (_selectedRate < 8000) ? _snap.Sensor.PersistFrameSyncOff : !_tglFrameSync.Checked;
+                    bool oc0 = (_selectedRate >= 8000) && !fsOff0 && _tglOc16k.Checked;
+                    bool clrFpsOk = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz0, la0, lb0, oc0, fsOff0, 0);
+                    allOk &= clrFpsOk;
+                    ErrorReporter.Log("INFO", string.Format("Low-polling FPS auto-reset: targetRate={0}Hz, prevOverride={1}, prevOc16k={2}, writeOk={3}",
+                        _selectedRate, _snap.Sensor.PersistFpsOverride, _snap.Sensor.PersistOc16K, clrFpsOk));
+                    log.Add(clrFpsOk
+                        ? L("独立FPS已自动改回跟随(请断电5秒重启生效)", "Sensor FPS reset to Auto (power-cycle 5s to apply)")
+                        : L("独立FPS恢复跟随:FAIL", "Sensor FPS Auto-reset:FAIL"));
                 }
 
                 if (_selectedRate != _snap.PollingRateHz)
@@ -1654,8 +1747,10 @@ namespace ViperConfig4
                     byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
                     byte landA, landB;
                     LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
-                    bool fsOn = _tglFrameSync.Checked;
-                    bool oc16k = fsOn && _tglOc16k.Checked;
+                    bool can8kWrite = (_selectedRate >= 8000);
+                    bool fsOff = can8kWrite ? !_tglFrameSync.Checked : _snap.Sensor.PersistFrameSyncOff;
+                    bool fsOn = !fsOff;
+                    bool oc16k = can8kWrite && fsOn && _tglOc16k.Checked;
                     var st = _snap.Sensor;
                     bool sensorChanged = !st.Valid ||
                         _chkDisableRest.Checked != st.DisableRest ||
@@ -1663,12 +1758,12 @@ namespace ViperConfig4
                         _chkDownshift.Checked != st.CpiDownshift ||
                         dz != (byte)st.DeadzoneRaw ||
                         landA != st.Reg12_4D || landB != st.Reg24_54 ||
-                        fsOn != st.FrameSyncEnabled || oc16k != st.Is16KActive;
+                        (can8kWrite && (fsOn != st.FrameSyncEnabled || oc16k != st.Is16KActive));
                     if (sensorChanged)
                     {
                         if (_snap.Sensor.PersistSupported)
                         {
-                            bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, !fsOn, desiredFpsOverride);
+                            bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, desiredFpsOverride);
                             allOk &= ok;
                             log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
                         }
@@ -1683,6 +1778,16 @@ namespace ViperConfig4
                             log.Add("传感器:" + ((ok1 && ok2 && ok3 && ok4 && ok5) ? "OK" : "PARTIAL"));
                         }
                     }
+                }
+                if (fpsResetNeedPowerCycle)
+                {
+                    // 弹窗显式提醒断电重启，避免用户在低回报率下带着残留的高帧率运行态继续游戏引发光标突跳
+                    string pwrTip = (_snap.Pid == 0x00E5)
+                        ? L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请拔插一次 USB 线（并确保底部开关断电 5 秒）重启鼠标使更改彻底生效。",
+                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease replug USB / power-cycle the mouse for 5 seconds to apply cleanly.")
+                        : L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请将鼠标底部电源开关拨至 OFF 断电 5 秒后再开启，使更改彻底生效。",
+                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease switch the bottom power button OFF for 5 seconds and turn back ON to apply cleanly.");
+                    MessageBox.Show(this, pwrTip, L("已恢复传感器 FPS 自动跟随（请断电重启）", "Sensor FPS Reset to Auto (Power-Cycle Required)"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             else if (_currentTab == 2)
@@ -1711,6 +1816,47 @@ namespace ViperConfig4
             SetStatus((allOk ? "✓ 已应用并读回校验（可 Ctrl+Z 撤销）：" : "⚠ 部分项目未通过：") + string.Join("  ", log), allOk ? UiTheme.Accent : UiTheme.Warn);
         }
 
+        // Bug ③ & 帧同步文案：回报率 < 8000 Hz 时锁定帧同步（显示原生帧同步已开启）并禁用 16K 开关
+        void UpdateFrameSyncControlsState()
+        {
+            if (_tglFrameSync == null || _tglOc16k == null || _lblFsPersist == null || _lbl16kPersist == null) return;
+            bool hookOn = _snap != null && _snap.Connected && _snap.HookActive && _snap.Sensor != null && _snap.Sensor.Valid;
+            if (!hookOn)
+            {
+                _tglFrameSync.Enabled = false;
+                _tglOc16k.Enabled = false;
+                _lblFsPersist.Text = _lbl16kPersist.Text = "";
+                return;
+            }
+            var t = _snap.Sensor;
+            bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
+            int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            bool can8kSync = (curRate >= 8000);
+            bool fsOn = can8kSync ? t.FrameSyncEnabled : true;
+            bool ocOn = can8kSync && t.Is16KActive && fsOn;
+            _tglFrameSync.SetCheckedSilent(fsOn);
+            _tglOc16k.SetCheckedSilent(ocOn);
+            _tglFrameSync.Enabled = can8kSync;
+            _tglOc16k.Enabled = can8kSync && fsOn;
+            if (!can8kSync)
+            {
+                _lblFsPersist.Text = L(
+                    "原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）",
+                    "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only)");
+                _lblFsPersist.ForeColor = UiTheme.Accent;
+                _lbl16kPersist.Text = L("仅 8K 回报率下可用", "8K polling only");
+            }
+            else
+            {
+                _lblFsPersist.ForeColor = UiTheme.Muted;
+                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
+                                          : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
+                _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
+                                            : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("● 当前为 8K 帧率", "● Active: 8K"))
+                                                    : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
+            }
+        }
+
         void HighlightFpsButtons(bool enabled, int actualFps)
         {
             int[] fpsMap = new int[] { 0, 2000, 4000, 8000, 16000 };
@@ -1718,7 +1864,8 @@ namespace ViperConfig4
             for (int i = 1; i <= 4; i++)
             {
                 if (_fpsBtns[i] == null) continue;
-                bool allowed = enabled && (fpsMap[i] >= curRate);
+                // Bug ③：独立传感器 FPS 仅在 USB 回报率等于 8K 时可选（且不得低于当前回报率）
+                bool allowed = enabled && ViperTransport.IsIndependentFpsAllowed(curRate, (byte)i);
                 bool isLive = (actualFps == fpsMap[i]);
                 _fpsBtns[i].Enabled = allowed;
                 if (isLive && allowed)
@@ -1742,6 +1889,24 @@ namespace ViperConfig4
                 _fpsBtns[0].ForeColor = isLocked ? UiTheme.Warn : UiTheme.Dim;
                 _fpsBtns[0].FlatAppearance.BorderColor = isLocked ? UiTheme.Warn : UiTheme.Border;
             }
+            if (_lblFpsHint != null)
+            {
+                if (curRate < 8000)
+                {
+                    _lblFpsHint.Text = L(
+                        "独立传感器 FPS 仅在 8000 Hz 回报率下可选（低于 8K 时自动跟随回报率，避免低回报率光标突跳）",
+                        "Independent Sensor FPS is only available at 8000 Hz polling (auto-follow below 8K to prevent jumps)");
+                    _lblFpsHint.ForeColor = UiTheme.Warn;
+                }
+                else
+                {
+                    _lblFpsHint.Text = actualFps > 0
+                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K 并写入板载断电保留",
+                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (Flash persistent)"), actualFps)
+                        : L("选好回报率点右下角「应用」；独立 FPS 仅在 8K 回报率下可选。", "Click Apply for polling rate; independent FPS is 8K-only.");
+                    _lblFpsHint.ForeColor = UiTheme.Dim;
+                }
+            }
         }
 
         void OnSensorFpsClick(byte fpsMode)
@@ -1749,12 +1914,22 @@ namespace ViperConfig4
             if (_presetBusy) return;
             int targetRate = ((_currentTab == 0 || _currentTab == 1) && _selectedRate > 0) ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
             int targetFps = ViperTransport.FpsModeToHz(fpsMode);
-            if (targetFps > 0 && targetFps < targetRate)
+            if (!ViperTransport.IsIndependentFpsAllowed(targetRate, fpsMode))
             {
-                SetStatus(string.Format(
-                    L("⚠ 防呆拦截：传感器 FPS ({0}) 不能低于当前 USB 轮询率 ({1} Hz)，请先降低轮询率或选更高 FPS！",
-                      "⚠ Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!"),
-                    targetFps, targetRate), UiTheme.Warn);
+                if (targetRate < 8000 && fpsMode != 0)
+                {
+                    SetStatus(string.Format(
+                        L("⚠ 防呆拦截：独立传感器 FPS 仅支持在 8000 Hz 回报率下启用（当前 {0} Hz 须保持「自动跟随」以防低回报率突跳）。",
+                          "⚠ Blocked: Independent Sensor FPS is only supported at 8000 Hz polling (keep Auto-Follow at {0} Hz)."),
+                        targetRate), UiTheme.Warn);
+                }
+                else
+                {
+                    SetStatus(string.Format(
+                        L("⚠ 防呆拦截：传感器 FPS ({0}) 不能低于当前 USB 轮询率 ({1} Hz)，请先降低轮询率或选更高 FPS！",
+                          "⚠ Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!"),
+                        targetFps, targetRate), UiTheme.Warn);
+                }
                 return;
             }
             if (_previewMode)
@@ -1800,6 +1975,14 @@ namespace ViperConfig4
         void OnFrameSyncOr16KToggled()
         {
             if (_presetBusy) return;
+            int curRate = _selectedRate > 0 ? _selectedRate : (_snap != null && _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            if (curRate < 8000)
+            {
+                UpdateFrameSyncControlsState();
+                SetStatus(L("原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭），16K 仅限 8000 Hz 回报率。",
+                            "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only); 16K is 8000 Hz only."), UiTheme.Warn);
+                return;
+            }
             bool fsOn = _tglFrameSync.Checked;
             if (!fsOn)
             {

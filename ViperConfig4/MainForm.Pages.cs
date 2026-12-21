@@ -102,11 +102,11 @@ namespace ViperConfig4
                 }
                 int halfW = (leftW - 44) / 2;
                 if (_tglFrameSync != null) _tglFrameSync.Left = 16 + halfW - 46;
-                if (_lblFsPersist != null) _lblFsPersist.Width = Math.Max(80, halfW - 56);
+                if (_lblFsPersist != null) _lblFsPersist.Width = Math.Max(120, halfW - 4);
                 if (_fsSepLine != null) _fsSepLine.Left = 16 + halfW + 6;
                 int rx = 16 + halfW + 18;
                 if (_lblFsRightTitle != null) _lblFsRightTitle.Left = rx;
-                if (_lbl16kPersist != null) { _lbl16kPersist.Left = rx; _lbl16kPersist.Width = Math.Max(80, halfW - 56); }
+                if (_lbl16kPersist != null) { _lbl16kPersist.Left = rx; _lbl16kPersist.Width = Math.Max(120, halfW - 4); }
                 if (_tglOc16k != null) _tglOc16k.Left = leftW - 60;
             }
 
@@ -217,6 +217,8 @@ namespace ViperConfig4
                     var cp = c as CardPanel;
                     if (cp != null) cp.Width = w;
                 }
+                if (_btnResetDpiBtn != null) _btnResetDpiBtn.Left = w - 180;
+                if (_lblDpiBtnWarn != null) _lblDpiBtnWarn.Width = Math.Max(200, w - 32);
             }
 
             // --- Page 4: 8K 实测与配对 ---
@@ -257,6 +259,16 @@ namespace ViperConfig4
                 if (_lblFwCheckResult != null) _lblFwCheckResult.Width = w - 32;
                 if (_lblFwSha != null) _lblFwSha.Left = w - _lblFwSha.Width - 16;
                 if (_txtChangelog != null) _txtChangelog.Width = w - 32;
+                // 4 个固件页操作按钮随卡片宽度自适应四等分，防止窄窗口重叠
+                int fwBtnGap = 10;
+                int fwBtnW = Math.Max(160, (w - 32 - fwBtnGap * 3) / 4);
+                Button[] fwBtns = new[] { _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp };
+                for (int bi = 0; bi < fwBtns.Length; bi++)
+                {
+                    if (fwBtns[bi] == null) continue;
+                    fwBtns[bi].Left = 16 + bi * (fwBtnW + fwBtnGap);
+                    fwBtns[bi].Width = fwBtnW;
+                }
             }
 
             // --- Page 6: 独立「设置」页（双栏零滚轮自适应） ---
@@ -404,6 +416,7 @@ namespace ViperConfig4
                     HighlightRateButtons();
                     bool canFps = _snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion);
                     HighlightFpsButtons(canFps, _snap.Sensor.Valid ? _snap.Sensor.ActualSensorFps() : 0);
+                    UpdateFrameSyncControlsState();
                     UpdateHeroKpi();
                     MarkDirty(true);
                 };
@@ -465,7 +478,7 @@ namespace ViperConfig4
             _cardFrameSync = new CardPanel
             {
                 Location = new Point(0, 170),
-                Size = new Size(LEFT_COL_W, 92),
+                Size = new Size(LEFT_COL_W, 108),
                 CardTitle = L("帧同步与 16K 高频扫描", "Frame Sync & 16K High-Freq"),
                 CardSubtitle = ""
             };
@@ -492,15 +505,15 @@ namespace ViperConfig4
             _lblFsPersist = new Label
             {
                 Text = "",
-                Location = new Point(16, 66),
-                Size = new Size(halfW - 56, 16),
+                Location = new Point(16, 68),
+                Size = new Size(halfW - 4, 34),
                 ForeColor = UiTheme.Muted,
                 Font = new Font("Microsoft YaHei UI", 7.6f)
             };
-            _tglFrameSync = new ToggleSwitch { Location = new Point(16 + halfW - 46, 52), OnColor = UiTheme.Accent, Enabled = false };
+            _tglFrameSync = new ToggleSwitch { Location = new Point(16 + halfW - 46, 44), OnColor = UiTheme.Accent, Enabled = false };
             _tglFrameSync.CheckedChanged += (s, e) => { if (!_loadingUi) OnFrameSyncOr16KToggled(); };
 
-            _fsSepLine = new Panel { Location = new Point(16 + halfW + 6, 46), Size = new Size(1, 34), BackColor = UiTheme.Border };
+            _fsSepLine = new Panel { Location = new Point(16 + halfW + 6, 44), Size = new Size(1, 52), BackColor = UiTheme.Border };
             _cardFrameSync.Controls.Add(_fsSepLine);
 
             int rx = 16 + halfW + 18;
@@ -516,12 +529,12 @@ namespace ViperConfig4
             _lbl16kPersist = new Label
             {
                 Text = "",
-                Location = new Point(rx, 66),
-                Size = new Size(halfW - 56, 16),
+                Location = new Point(rx, 68),
+                Size = new Size(halfW - 4, 34),
                 ForeColor = UiTheme.Cyan,
                 Font = new Font("Microsoft YaHei UI", 7.6f)
             };
-            _tglOc16k = new ToggleSwitch { Location = new Point(LEFT_COL_W - 60, 52), OnColor = UiTheme.Cyan, Enabled = false };
+            _tglOc16k = new ToggleSwitch { Location = new Point(LEFT_COL_W - 60, 44), OnColor = UiTheme.Cyan, Enabled = false };
             _tglOc16k.CheckedChanged += (s, e) => { if (!_loadingUi) OnFrameSyncOr16KToggled(); };
             _cardFrameSync.Controls.AddRange(new Control[] { _lblFsPersist, _tglFrameSync, _lbl16kPersist, _tglOc16k });
             p.Controls.Add(_cardFrameSync);
@@ -529,7 +542,7 @@ namespace ViperConfig4
             // --- 左栏 Card 3：4 档一键手感组合预设（2×2 宽敞卡片网格） ---
             _cardPresetHub = new CardPanel
             {
-                Location = new Point(0, 276),
+                Location = new Point(0, 292),
                 Size = new Size(LEFT_COL_W, 218),
                 CardTitle = L("一键手感组合预设", "One-Click Feel Presets"),
                 CardSubtitle = L("仅组合死区与落地平滑 · 写入板载 Flash 断电保留", "Combines Deadzone & Landing · Flash persistent")
@@ -1153,15 +1166,18 @@ namespace ViperConfig4
                 Font = new Font("Microsoft YaHei UI", 9.1f)
             };
 
+            int fwGap = 10;
+            int fwW = (CARD_W - 32 - fwGap * 3) / 4;
+
             _btnDoUpdate = new Button
             {
-                Text = L("立即更新所选固件", "Flash Selected Firmware"),
+                Text = L("立即更新所选固件", "Flash Selected FW"),
                 Location = new Point(16, 356),
-                Size = new Size(240, 38),
+                Size = new Size(fwW, 38),
                 BackColor = UiTheme.Accent,
                 ForeColor = Color.FromArgb(6, 18, 22),
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.4f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 9.1f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnDoUpdate.FlatAppearance.BorderSize = 0;
@@ -1169,28 +1185,44 @@ namespace ViperConfig4
 
             _btnDoRollback = new Button
             {
-                Text = L("撤销更新 · 无损回滚原厂 v1.04.01", "Rollback to Stock v1.04.01"),
-                Location = new Point(268, 356),
-                Size = new Size(300, 38),
+                Text = L("撤销更新 · 回滚原厂 v1.04.01", "Rollback to Stock v1.04.01"),
+                Location = new Point(16 + (fwW + fwGap), 356),
+                Size = new Size(fwW, 38),
                 BackColor = UiTheme.WarnSoft,
                 ForeColor = UiTheme.Warn,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.2f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 8.9f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnDoRollback.FlatAppearance.BorderColor = UiTheme.Warn;
             _btnDoRollback.FlatAppearance.BorderSize = 1;
             _btnDoRollback.Click += (s, e) => RunRollbackToStock();
 
+            // Bug ①：固件页独立「清空板载高级设置」按钮（仅清 8B 持久槽，保留原厂 DPI/回报率/LOD）
+            _btnClearPersist = new Button
+            {
+                Text = L("清空板载高级设置", "Clear Adv. Settings"),
+                Location = new Point(16 + 2 * (fwW + fwGap), 356),
+                Size = new Size(fwW, 38),
+                BackColor = UiTheme.Card2,
+                ForeColor = UiTheme.Cyan,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Microsoft YaHei UI", 8.9f, FontStyle.Bold),
+                Cursor = Cursors.Hand
+            };
+            _btnClearPersist.FlatAppearance.BorderColor = UiTheme.Cyan;
+            _btnClearPersist.FlatAppearance.BorderSize = 1;
+            _btnClearPersist.Click += (s, e) => RunClearPersistentSensor();
+
             _btnCleanTemp = new Button
             {
-                Text = L("清理更新器残留（打不开点此）", "Clean Updater Temp Cache"),
-                Location = new Point(580, 356),
-                Size = new Size(300, 38),
+                Text = L("清理更新器残留", "Clean Updater Temp"),
+                Location = new Point(16 + 3 * (fwW + fwGap), 356),
+                Size = new Size(fwW, 38),
                 BackColor = UiTheme.Input,
                 ForeColor = UiTheme.Text,
                 FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold),
+                Font = new Font("Microsoft YaHei UI", 8.9f, FontStyle.Bold),
                 Cursor = Cursors.Hand
             };
             _btnCleanTemp.FlatAppearance.BorderColor = UiTheme.Border;
@@ -1214,12 +1246,12 @@ namespace ViperConfig4
                 Size = new Size(CARD_W - 32, 22),
                 ForeColor = UiTheme.Muted,
                 Font = new Font("Microsoft YaHei UI", 8.2f),
-                Text = L("提示：刷写前将自动清理只读残留并校验 SHA-256，请保持 USB 有线直连 (00E5) 勿拔线。", "Note: Read-only temp cache is auto-cleaned and SHA-256 verified. Keep USB cable (00E5) connected while flashing.")
+                Text = L("提示：回滚前若补丁在线会自动清空板载高级设置槽（原厂 DPI/回报率/LOD 保留），刷写请保持 USB 有线直连 (00E5)。", "Note: Rollback auto-clears the custom advanced slot if patched FW is online (DPI/polling/LOD preserved). Keep USB (00E5) plugged in.")
             };
 
             cUpd.Controls.AddRange(new Control[] {
                 _txtManifestUrl, _btnCheckUpdate, _btnOpenOfficial, _lblFwCheckResult,
-                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, _btnCleanTemp, lblFlashWarn
+                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp, lblFlashWarn
             });
             p.Controls.Add(cUpd);
         }
