@@ -28,6 +28,9 @@ namespace ViperConfig4
         Button _btnBugReport;
 
         // === 6 键板载定义控件 ===
+        CardPanel _cardKeys, _cardMac;
+        Button _btnKeysRead, _btnKeysDef, _btnKeysSave;
+        Label[] _lblBtnNames = new Label[6];
         ComboBox[] _cmbBtnCat = new ComboBox[6];
         ComboBox[] _cmbBtnAct = new ComboBox[6];
         CheckBox _chkUnlockDpiBtnRemap;
@@ -41,7 +44,11 @@ namespace ViperConfig4
         Label _lblMacroMaster;
         CheckBox _chkMacroAdv;
         CheckBox _chkMacroRealDelay;
-        Button _btnMacroRec;
+        Button _btnMacroRec, _btnMacImp, _btnMacExp, _btnMacSave, _btnMacTest;
+        Label _lblMacNote;
+        CardPanel _cardMatcher;
+        Label _lblMatcherHint;
+        Button _btnOpenMatcher;
         ListBox _lbMacros;
         ListBox _lbSteps;
         TextBox _txtMacroName;
@@ -272,6 +279,7 @@ namespace ViperConfig4
                 CardTitle = L("6 键板载自定义（断电/换电脑生效）", "6-Button Onboard Remap (Flash Persistent)"),
                 CardSubtitle = L("直接写入 Profile 1 板载 Flash · 至少保留一个左键防锁死 · 底部键 0x60 默认限 DPI 类防无法关机", "Writes Profile 1 onboard Flash · Keeps Left Click · Bottom 0x60 DPI-only by default")
             };
+            _cardKeys = cKeys;
             var btnRead = MakeMiniBtn(L("重新读取", "Read"), new Point(CARD_W - 332, 42), 86);
             btnRead.Click += (s, e) => { if (_previewMode) LoadPreviewData(); else ConnectSelectedDevice(); BindButtonsToUi(); };
             var btnDef = MakeMiniBtn(L("恢复默认", "Defaults"), new Point(CARD_W - 238, 42), 86);
@@ -280,6 +288,7 @@ namespace ViperConfig4
             btnSave.BackColor = C_ACCENTD; btnSave.ForeColor = C_ACCENT;
             btnSave.FlatAppearance.BorderColor = C_ACCENT;
             btnSave.Click += (s, e) => SaveSixButtonsToMouse();
+            _btnKeysRead = btnRead; _btnKeysDef = btnDef; _btnKeysSave = btnSave;
             cKeys.Controls.AddRange(new Control[] { btnRead, btnDef, btnSave });
 
             string[] btnNames = {
@@ -299,11 +308,13 @@ namespace ViperConfig4
                 int col = i / 3;
                 int x = 16 + col * (colW + 12);
                 int y = 84 + row * 48;
-                cKeys.Controls.Add(new Label
+                var lblName = new Label
                 {
                     Text = btnNames[i], Location = new Point(x, y + 6), Size = new Size(126, 22),
                     ForeColor = C_TEXT, Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
-                });
+                };
+                _lblBtnNames[i] = lblName;
+                cKeys.Controls.Add(lblName);
                 int idx = i;
                 var cbCat = MakeDarkCombo(new Point(x + 128, y + 2), 96);
                 cbCat.Items.AddRange(cats);
@@ -400,6 +411,7 @@ namespace ViperConfig4
                 CardSubtitle = L("支持录制/编辑/随机抖动 · 按 Pause 急停 · 8K FPS 竞技建议关闭总开关以保零钩子延迟",
                                  "Record/edit/jitter · Pause to stop · Keep OFF during 8K FPS play for zero hook overhead")
             };
+            _cardMac = cMac;
             _tglMacroMaster = new ToggleSwitch { Location = new Point(16, 48), Size = new Size(46, 24), Checked = _macroEngine.Enabled };
             _tglMacroMaster.CheckedChanged += (s, e) => { _macroEngine.SetEnabled(_tglMacroMaster.Checked); SyncMacroMasterUi(); };
             _lblMacroMaster = new Label { Location = new Point(68, 50), Size = new Size(150, 20), Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold) };
@@ -419,6 +431,7 @@ namespace ViperConfig4
             var btnSaveM = MakeMiniBtn(L("保存宏配置", "Save Macros"), new Point(CARD_W - 154, 44), 138);
             btnSaveM.BackColor = C_ACCENTD; btnSaveM.ForeColor = C_ACCENT; btnSaveM.FlatAppearance.BorderColor = C_ACCENT;
             btnSaveM.Click += (s, e) => { _macroEngine.SaveToDefault(); SetStatus(L("✓ 已保存宏配置到 macros.v4m", "✓ Saved macros.v4m"), C_ACCENT); };
+            _btnMacImp = btnImp; _btnMacExp = btnExp; _btnMacSave = btnSaveM;
             cMac.Controls.AddRange(new Control[] { _tglMacroMaster, _lblMacroMaster, _chkMacroAdv, _chkMacroRealDelay, _btnMacroRec, btnImp, btnExp, btnSaveM });
 
             // 左侧：宏列表
@@ -428,6 +441,7 @@ namespace ViperConfig4
                 BackColor = C_BG, ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9.0f), IntegralHeight = false
             };
+            UiTheme.ApplyDarkScrollbars(_lbMacros);
             _lbMacros.SelectedIndexChanged += (s, e) => { if (!_suppressMacroUi) BindSelectedMacroToUi(); };
             var btnNewM = MakeMiniBtn(L("+ 新建", "+ New"), new Point(16, 352), 62);
             btnNewM.Click += (s, e) => {
@@ -484,6 +498,7 @@ namespace ViperConfig4
                 BackColor = C_BG, ForeColor = C_TEXT, BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Consolas", 9.0f), IntegralHeight = false
             };
+            UiTheme.ApplyDarkScrollbars(_lbSteps);
             cMac.Controls.Add(_lbSteps);
 
             // 基础步骤工具栏
@@ -505,6 +520,7 @@ namespace ViperConfig4
             var btnTest = MakeMiniBtn(L("测试", "Test"), new Point(rx + 504, 316), rw - 504);
             btnTest.ForeColor = C_CYAN;
             btnTest.Click += (s, e) => { var cur = CurrentMacro(); if (cur != null) _macroEngine.TestPlay(cur); };
+            _btnMacTest = btnTest;
             cMac.Controls.AddRange(new Control[] { _cmbAddKey, btnAddK, _numAddDelay, btnAddD, btnUp, btnDn, btnDelS, btnClrS, btnTest });
 
             // 高级工具栏（默认隐藏，勾选高级模式展开）
@@ -524,13 +540,14 @@ namespace ViperConfig4
             _pnlMacroAdv.Controls.AddRange(new Control[] { _cmbAdvKind, _numAdvJitter, btnFast, btnSlow, btnAddM });
             cMac.Controls.Add(_pnlMacroAdv);
 
-            cMac.Controls.Add(new Label
+            _lblMacNote = new Label
             {
                 Text = L("合规提示：软件宏仅限常规办公及允许宏的合法场景，需保持驱动运行（最小化可收进托盘）。部分内核反作弊游戏会拦截或禁止软件宏。",
                          "Note: Software macros are for office/permitted scenarios only (runs in tray). Kernel anti-cheat games may block or prohibit them."),
                 Location = new Point(16, 426), Size = new Size(CARD_W - 32, 20),
                 ForeColor = C_MUTED, Font = new Font("Microsoft YaHei UI", 7.8f)
-            });
+            };
+            cMac.Controls.Add(_lblMacNote);
             p.Controls.Add(cMac);
 
             SyncMacroMasterUi();
@@ -593,6 +610,52 @@ namespace ViperConfig4
             }
             finally { _suppressBtnUi = false; }
             UpdateBottomDpiBtnWarningUi();
+        }
+
+        void RelayoutKeysAndMacrosPage(int w)
+        {
+            if (_cardKeys != null)
+            {
+                _cardKeys.Width = w;
+                if (_btnKeysSave != null) _btnKeysSave.Left = w - 144;
+                if (_btnKeysDef != null) _btnKeysDef.Left = w - 238;
+                if (_btnKeysRead != null) _btnKeysRead.Left = w - 332;
+                int colW = Math.Max(260, (w - 44) / 2);
+                int nameW = Math.Min(126, Math.Max(96, colW - 210));
+                int catW = Math.Min(96, Math.Max(74, (colW - nameW - 14) * 42 / 100));
+                int actW = Math.Max(80, colW - nameW - catW - 12);
+                for (int i = 0; i < 6; i++)
+                {
+                    int row = i % 3;
+                    int col = i / 3;
+                    int x = 16 + col * (colW + 12);
+                    int y = 84 + row * 48;
+                    if (_lblBtnNames[i] != null) { _lblBtnNames[i].Location = new Point(x, y + 6); _lblBtnNames[i].Width = nameW; }
+                    if (_cmbBtnCat[i] != null) { _cmbBtnCat[i].Location = new Point(x + nameW + 4, y + 2); _cmbBtnCat[i].Width = catW; }
+                    if (_cmbBtnAct[i] != null) { _cmbBtnAct[i].Location = new Point(x + nameW + catW + 10, y + 2); _cmbBtnAct[i].Width = actW; }
+                }
+                if (_btnResetDpiBtn != null) _btnResetDpiBtn.Left = w - 180;
+                if (_lblDpiBtnWarn != null) _lblDpiBtnWarn.Width = Math.Max(200, w - 32);
+            }
+            if (_cardMac != null)
+            {
+                _cardMac.Width = w;
+                int rightEdge = w - 16;
+                if (_btnMacSave != null) { _btnMacSave.Left = rightEdge - _btnMacSave.Width; rightEdge = _btnMacSave.Left - 8; }
+                if (_btnMacExp != null) { _btnMacExp.Left = rightEdge - _btnMacExp.Width; rightEdge = _btnMacExp.Left - 8; }
+                if (_btnMacImp != null) { _btnMacImp.Left = rightEdge - _btnMacImp.Width; rightEdge = _btnMacImp.Left - 8; }
+                if (_btnMacroRec != null) { _btnMacroRec.Left = rightEdge - _btnMacroRec.Width; }
+                int rw = Math.Max(360, w - 222 - 16);
+                if (_lbSteps != null) _lbSteps.Width = rw;
+                if (_pnlMacroAdv != null) _pnlMacroAdv.Width = rw;
+                if (_btnMacTest != null)
+                {
+                    int tw = Math.Max(52, rw - 504);
+                    _btnMacTest.Left = 222 + 504;
+                    _btnMacTest.Width = Math.Min(tw, Math.Max(52, w - 16 - _btnMacTest.Left));
+                }
+                if (_lblMacNote != null) _lblMacNote.Width = Math.Max(200, w - 32);
+            }
         }
 
         void UpdateBottomDpiBtnWarningUi()
@@ -999,6 +1062,7 @@ namespace ViperConfig4
                 CardSubtitle = L("把毒蝰 V4 Pro 的实际移动手感，一键调成和你的旧鼠标一模一样",
                                  "Match your Viper V4 Pro's real-world feel to your old mouse in seconds")
             };
+            _cardMatcher = c;
             var lblHint = new Label
             {
                 Text = L("两只鼠标并排一起滑一下（也支持单手先后滑），自动对比快慢并算出最接近的 DPI。\n全程可视化双轨引导，无需懂任何参数，算完一键应用！",
@@ -1014,6 +1078,8 @@ namespace ViperConfig4
             btnOpen.FlatAppearance.BorderSize = 2;
             btnOpen.Font = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold);
             btnOpen.Click += (s, e) => OpenSensitivityMatcherWizard();
+            _lblMatcherHint = lblHint;
+            _btnOpenMatcher = btnOpen;
             c.Controls.AddRange(new Control[] { lblHint, btnOpen });
             p.Controls.Add(c);
         }

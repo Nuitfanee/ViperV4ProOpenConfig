@@ -53,10 +53,12 @@ namespace ViperConfig4
 
         // 顶栏 Hero 与底栏控件
         DarkComboBox _cmbDevices;
-        Label _lblFwBadge, _lblHookBadge, _lblBatBadge, _lblHeroKpi, _lblStatus;
+        Label _lblDeviceTitle, _lblFwBadge, _lblHookBadge, _lblBatBadge, _lblHeroKpi, _lblSafeHint, _lblStatus;
+        PictureBox _pbCat;
         ModeSegmentedSwitch _modeSwitch;
         Button _btnRefresh, _btnImport, _btnExport, _btnLang, _btnApply, _btnUndo, _btnRedo, _btnSponsor;
         ToolTip _tips = new ToolTip();
+        float _dpiScale = 1.0f;
 
         // 自定义背景、无边框标题栏与自由缩放状态
         UiPrefs _prefs = new UiPrefs();
@@ -188,6 +190,13 @@ namespace ViperConfig4
         {
             _previewMode = previewMode;
             _zh = startChinese;
+            try
+            {
+                using (var g = CreateGraphics())
+                    _dpiScale = Math.Max(1.0f, g.DpiX / 96.0f);
+            }
+            catch { _dpiScale = 1.0f; }
+            AutoScaleMode = AutoScaleMode.None;
             Text = "ViperConfig 4 · Razer Viper V4 Pro";
             try { var ic = Icon.ExtractAssociatedIcon(Application.ExecutablePath); if (ic != null) Icon = ic; } catch { }
             _prefs = UiPrefs.Load();
@@ -247,6 +256,7 @@ namespace ViperConfig4
             };
 
             Shown += (s, e) => {
+                UiTheme.ApplyDarkWindowFrame(this);
                 LoadWallpaperFromPrefs();
                 RefreshAdaptiveAccentAndApply(false);
                 SyncWindowsEppUi();
@@ -254,6 +264,12 @@ namespace ViperConfig4
                 if (_previewMode) LoadPreviewData();
                 else RefreshDevices(true);
             };
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyDarkWindowFrame(this);
         }
 
         void BuildLayout()
@@ -281,25 +297,29 @@ namespace ViperConfig4
                     e.Graphics.DrawLine(p, 0, heroBar.Height - 1, heroBar.Width, heroBar.Height - 1);
             };
 
-            var lblDeviceTitle = new Label
+            _lblDeviceTitle = new Label
             {
                 Text = "Razer Viper V4 Pro",
                 Font = new Font("Segoe UI", 12.0f, FontStyle.Bold),
                 ForeColor = UiTheme.Text,
                 BackColor = Color.Transparent,
                 AutoSize = true,
-                Location = new Point(20, 12)
+                Location = new Point(16, 12)
             };
 
-            _cmbDevices = new DarkComboBox { Location = new Point(190, 13), Width = 232 };
-            _cmbDevices.SelectedIndexChanged += (s, e) => { if (!_loadingUi && !_previewMode) ConnectSelectedDevice(); };
+            _cmbDevices = new DarkComboBox { Location = new Point(190, 13), Width = 232, DropDownWidth = 340 };
+            _cmbDevices.SelectedIndexChanged += (s, e) => {
+                if (_cmbDevices.SelectedItem != null)
+                    _tips.SetToolTip(_cmbDevices, _cmbDevices.SelectedItem.ToString());
+                if (!_loadingUi && !_previewMode) ConnectSelectedDevice();
+            };
 
-            // 第 1 行左侧仅放 FW 与电量徽章，物理远离右侧按钮区（永不重合）
+            // 第 1 行左侧仅放 FW 与电量徽章，全部由 RelayoutHeroBar 动态定位避免挤压重叠
             _lblFwBadge   = MakeBadge("FW -",   new Point(430, 14), UiTheme.Card2, UiTheme.Text);
             _lblBatBadge  = MakeBadge("BAT -",  new Point(512, 14), UiTheme.Card2, UiTheme.Accent);
 
-            // 第 2 行左侧放 HOOK 徽章 + 实时核心 KPI 读数条（紧随其后，永不重叠）
-            _lblHookBadge = MakeBadge("HOOK -", new Point(20, 48), UiTheme.Card2, UiTheme.Muted);
+            // 第 2 行左侧放 HOOK 徽章 + 全行自适应实时核心 KPI 读数条（窄窗隐藏右侧提示释放整行宽度）
+            _lblHookBadge = MakeBadge("HOOK -", new Point(16, 48), UiTheme.Card2, UiTheme.Muted);
             _lblHeroKpi = new Label
             {
                 Location = new Point(160, 50),
@@ -307,21 +327,15 @@ namespace ViperConfig4
                 BackColor = Color.Transparent,
                 ForeColor = UiTheme.Muted,
                 AutoEllipsis = true,
-                Font = new Font("Microsoft YaHei UI", 8.6f),
-                Text = "DPI -   ·   回报率 -   ·   传感器 -   ·   LOD -"
+                Font = new Font("Microsoft YaHei UI", 8.5f),
+                Text = "DPI - · 回报率 - · 传感器 - · LOD -"
             };
 
-            // 右侧：独创「新手简洁 / 极客专家」胶囊切换器 + 工具按钮 + 最右上角粉色小猫头头像
-            var rightWrap = new Panel
-            {
-                Dock = DockStyle.Right,
-                Width = 446,
-                BackColor = Color.Transparent
-            };
+            // 右侧工具按钮直接放在 heroBar 上并由 RelayoutHeroBar 动态定位（避免 Dock=Right 面板遮挡第 2 行 KPI）
             _modeSwitch = new ModeSegmentedSwitch
             {
-                Location = new Point(6, 12),
-                Size = new Size(156, 28),
+                Location = new Point(620, 12),
+                Size = new Size(148, 28),
                 ExpertMode = _expertMode
             };
             _modeSwitch.ModeChanged += (s, e) => {
@@ -332,26 +346,25 @@ namespace ViperConfig4
                     : L("已切换至「新手简洁」模式：自动隐藏高阶底层项，聚焦核心调校。", "Switched to Simple Mode: streamlined for quick setup."), UiTheme.Accent);
             };
 
-            _btnRefresh = MakeMiniBtn("刷新", new Point(170, 12), 48); _btnRefresh.Height = 28;
-            _btnImport  = MakeMiniBtn("导入", new Point(222, 12), 48); _btnImport.Height = 28;
-            _btnExport  = MakeMiniBtn("导出", new Point(274, 12), 48); _btnExport.Height = 28;
-            _btnLang    = MakeMiniBtn("EN",   new Point(326, 12), 36); _btnLang.Height = 28;
+            _btnRefresh = MakeMiniBtn("刷新", new Point(774, 12), 46); _btnRefresh.Height = 28;
+            _btnImport  = MakeMiniBtn("导入", new Point(824, 12), 46); _btnImport.Height = 28;
+            _btnExport  = MakeMiniBtn("导出", new Point(874, 12), 46); _btnExport.Height = 28;
+            _btnLang    = MakeMiniBtn("EN",   new Point(924, 12), 36); _btnLang.Height = 28;
             _btnRefresh.Click += (s, e) => { if (_previewMode) LoadPreviewData(); else RefreshDevices(false); };
             _btnImport.Click  += (s, e) => ImportProfile();
             _btnExport.Click  += (s, e) => ExportProfile();
             _btnLang.Click    += (s, e) => { _zh = !_zh; RebuildAllPagesForLanguage(); };
 
-            var lblSafeHint = new Label
+            _lblSafeHint = new Label
             {
-                Location = new Point(6, 51),
-                Size = new Size(356, 18),
+                Location = new Point(620, 51),
+                Size = new Size(340, 18),
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = UiTheme.Dim,
                 BackColor = Color.Transparent,
                 Font = new Font("Microsoft YaHei UI", 7.8f),
                 Text = L("零驻留极速架构 · 滚轮防误触 · 写入读回校验", "Zero-resident · Wheel-guard · Readback verified")
             };
-            rightWrap.Controls.AddRange(new Control[] { _modeSwitch, _btnRefresh, _btnImport, _btnExport, _btnLang, lblSafeHint });
 
             // 右上角保留粉色小猫头品牌头像（嵌入资源 ViperConfig4.app_icon.png）
             Image catAvatar = null;
@@ -361,23 +374,28 @@ namespace ViperConfig4
                     if (s != null) catAvatar = Image.FromStream(s);
             }
             catch { }
+            _pbCat = null;
             if (catAvatar != null)
             {
-                var pbCat = new PictureBox
+                _pbCat = new PictureBox
                 {
                     Image = catAvatar,
                     SizeMode = PictureBoxSizeMode.Zoom,
-                    Location = new Point(378, 16),
+                    Location = new Point(972, 16),
                     Size = new Size(50, 50),
                     BackColor = Color.Transparent,
                     Cursor = Cursors.Hand
                 };
-                pbCat.Click += (s, e) => ShowSponsorDialog();
-                _tips.SetToolTip(pbCat, L("ViperConfig 4 · 点击查看开源说明与支持作者", "ViperConfig 4 · About & Support"));
-                rightWrap.Controls.Add(pbCat);
+                _pbCat.Click += (s, e) => ShowSponsorDialog();
+                _tips.SetToolTip(_pbCat, L("ViperConfig 4 · 点击查看开源说明与支持作者", "ViperConfig 4 · About & Support"));
+                heroBar.Controls.Add(_pbCat);
             }
 
-            heroBar.Controls.AddRange(new Control[] { lblDeviceTitle, _cmbDevices, _lblFwBadge, _lblBatBadge, _lblHookBadge, _lblHeroKpi, rightWrap });
+            heroBar.Controls.AddRange(new Control[] {
+                _lblDeviceTitle, _cmbDevices, _lblFwBadge, _lblBatBadge,
+                _lblHookBadge, _lblHeroKpi,
+                _modeSwitch, _btnRefresh, _btnImport, _btnExport, _btnLang, _lblSafeHint
+            });
 
             // === 3. 底部现代状态栏 (Bottom, 52px) ===
             var botBar = new Panel { Dock = DockStyle.Bottom, Height = 52, BackColor = UiTheme.Side };
@@ -556,16 +574,25 @@ namespace ViperConfig4
             for (int i = 0; i < _stageCount && i < 5; i++)
                 if (_dpiRadios[i] != null && _dpiRadios[i].Checked) { activeIdx = i; break; }
             int curDpi = (_dpiX[activeIdx] != null) ? (int)_dpiX[activeIdx].Value : 1600;
-            int rate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
-            int fps = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.ActualSensorFps() : rate;
+            int hwRate = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
+            int selRate = _selectedRate > 0 ? _selectedRate : hwRate;
+            string rateTxt = (selRate != hwRate)
+                ? string.Format(L("{0}→{1}Hz(未应用)", "{0}→{1}Hz*"), hwRate, selRate)
+                : (hwRate + " Hz");
+            int fps = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.ActualSensorFps() : hwRate;
+            string fpsTxt = _fpsOverridePendingReboot
+                ? string.Format(L("{0} FPS(待重启)", "{0} FPS (reboot)"), fps)
+                : (fps + " FPS");
             int lift = _sldLodLift != null ? _sldLodLift.Value : _snap.LodLift;
             int land = _sldLodLand != null ? _sldLodLand.Value : _snap.LodLand;
             string lodTxt = (_radLodAsym != null && _radLodAsym.Checked) ? string.Format("{0}/{1}", lift, land) : L("对称", "Sym");
 
-            _lblHeroKpi.Text = string.Format(
-                L("当前 DPI: {0}   ·   回报率: {1} Hz   ·   传感器: {2} FPS   ·   LOD: {3}   ·   固件: v{4}",
-                  "DPI: {0}   ·   Polling: {1} Hz   ·   Sensor: {2} FPS   ·   LOD: {3}   ·   FW: v{4}"),
-                curDpi, rate, fps, lodTxt, string.IsNullOrEmpty(_snap.FirmwareVersion) ? "-" : _snap.FirmwareVersion);
+            string kpiText = string.Format(
+                L("DPI: {0} · 回报率: {1} · 传感器: {2} · LOD: {3} · FW v{4}",
+                  "DPI: {0} · Poll: {1} · Sensor: {2} · LOD: {3} · FW v{4}"),
+                curDpi, rateTxt, fpsTxt, lodTxt, string.IsNullOrEmpty(_snap.FirmwareVersion) ? "-" : _snap.FirmwareVersion);
+            _lblHeroKpi.Text = kpiText;
+            _tips.SetToolTip(_lblHeroKpi, kpiText);
         }
 
         static string DescribeDeadzone(int v, bool zh)
@@ -912,21 +939,125 @@ namespace ViperConfig4
             finally { ResumeLayout(true); }
         }
 
+        void RelayoutHeroBar()
+        {
+            if (_heroBar == null || IsDisposed) return;
+            int heroW = _heroBar.ClientSize.Width;
+            if (heroW < 400) return;
+
+            bool compact = heroW < (int)(1020 * Math.Min(1.25f, _dpiScale));
+            int rightEdge = heroW - 14;
+            if (_pbCat != null)
+            {
+                _pbCat.Left = rightEdge - _pbCat.Width;
+                _pbCat.Top = 16;
+                rightEdge = _pbCat.Left - 10;
+            }
+
+            // 第 1 行右侧工具按钮从右往左排布，确保永不重叠
+            int btnGap = 4;
+            int curR = rightEdge;
+            if (_btnLang != null) { _btnLang.Width = 36; _btnLang.Left = curR - _btnLang.Width; curR = _btnLang.Left - btnGap; }
+            if (_btnExport != null) { _btnExport.Width = compact ? 42 : 46; _btnExport.Left = curR - _btnExport.Width; curR = _btnExport.Left - btnGap; }
+            if (_btnImport != null) { _btnImport.Width = compact ? 42 : 46; _btnImport.Left = curR - _btnImport.Width; curR = _btnImport.Left - btnGap; }
+            if (_btnRefresh != null) { _btnRefresh.Width = compact ? 42 : 46; _btnRefresh.Left = curR - _btnRefresh.Width; curR = _btnRefresh.Left - 6; }
+            if (_modeSwitch != null)
+            {
+                _modeSwitch.Width = compact ? 132 : 148;
+                _modeSwitch.Left = curR - _modeSwitch.Width;
+                curR = _modeSwitch.Left - 10;
+            }
+
+            // 第 1 行左侧：设备标题 + 下拉框 + FW / BAT 徽章动态分配剩余宽度
+            int x = 16;
+            if (_lblDeviceTitle != null)
+            {
+                _lblDeviceTitle.Text = compact ? "Viper V4 Pro" : "Razer Viper V4 Pro";
+                _lblDeviceTitle.Left = x;
+                x = _lblDeviceTitle.Right + 8;
+            }
+
+            int fwW = (_lblFwBadge != null) ? _lblFwBadge.Width : 0;
+            int batW = (_lblBatBadge != null) ? _lblBatBadge.Width : 0;
+            int badgesNeed = (fwW > 0 ? fwW + 6 : 0) + (batW > 0 ? batW + 6 : 0);
+            int availForCmb = curR - x - badgesNeed;
+            bool badgesOnRow1 = availForCmb >= 165;
+            if (_cmbDevices != null)
+            {
+                int cmbW = badgesOnRow1 ? Math.Max(165, Math.Min(260, availForCmb)) : Math.Max(150, curR - x);
+                _cmbDevices.Left = x;
+                _cmbDevices.Width = cmbW;
+                x = _cmbDevices.Right + 6;
+            }
+            if (_lblFwBadge != null)
+            {
+                _lblFwBadge.Visible = badgesOnRow1;
+                if (badgesOnRow1) { _lblFwBadge.Left = x; _lblFwBadge.Top = 14; x = _lblFwBadge.Right + 6; }
+            }
+            if (_lblBatBadge != null)
+            {
+                _lblBatBadge.Visible = badgesOnRow1;
+                if (badgesOnRow1) { _lblBatBadge.Left = x; _lblBatBadge.Top = 14; }
+            }
+
+            // 第 2 行：HOOK 徽章 + 全行宽 KPI（窄窗隐藏右侧提示，彻底解决状态行截断！）
+            bool showHint = heroW >= (int)(1140 * Math.Min(1.25f, _dpiScale));
+            if (_lblSafeHint != null)
+            {
+                _lblSafeHint.Visible = showHint;
+                if (showHint) { _lblSafeHint.Left = rightEdge - _lblSafeHint.Width; }
+            }
+            int kpiRight = (showHint && _lblSafeHint != null) ? (_lblSafeHint.Left - 10) : rightEdge;
+            if (_lblHookBadge != null)
+            {
+                _lblHookBadge.Left = 16;
+                _lblHookBadge.Top = 48;
+            }
+            if (_lblHeroKpi != null && _lblHookBadge != null)
+            {
+                _lblHeroKpi.Left = _lblHookBadge.Right + 10;
+                _lblHeroKpi.Top = 50;
+                _lblHeroKpi.Width = Math.Max(160, kpiRight - _lblHeroKpi.Left);
+            }
+        }
+
         void DoResponsiveRelayout()
         {
             if (_contentHost == null || IsDisposed) return;
-            int availW = _contentHost.ClientSize.Width - _contentHost.Padding.Horizontal - 20;
+            // 始终预留垂直滚动条宽度，保证所有页面内容宽度 <= 可视宽度，彻底杜绝水平滚动条和右侧白边
+            int sbW = SystemInformation.VerticalScrollBarWidth;
+            int availW = _contentHost.ClientSize.Width - _contentHost.Padding.Horizontal - sbW - 6;
             int availH = _contentHost.ClientSize.Height - _contentHost.Padding.Vertical;
             if (availW > 300)
             {
-                RelayoutAllPages(availW, availH);
+                for (int i = 0; i < PAGE_COUNT; i++)
+                {
+                    if (_pages[i] != null)
+                    {
+                        _pages[i].SuspendLayout();
+                        // 重排前复位滚动偏移，防止 WinForms AutoScroll 面板把绝对 Top/Left 算偏
+                        if (_pages[i].AutoScrollPosition.X != 0 || _pages[i].AutoScrollPosition.Y != 0)
+                            _pages[i].AutoScrollPosition = new Point(0, 0);
+                    }
+                }
+                try
+                {
+                    RelayoutAllPages(availW, availH);
+                }
+                finally
+                {
+                    for (int i = 0; i < PAGE_COUNT; i++)
+                    {
+                        if (_pages[i] != null)
+                        {
+                            _pages[i].HorizontalScroll.Maximum = 0;
+                            _pages[i].HorizontalScroll.Visible = false;
+                            _pages[i].ResumeLayout(true);
+                        }
+                    }
+                }
             }
-            if (_heroBar != null && _lblHeroKpi != null && _lblHookBadge != null)
-            {
-                int maxRight = Math.Max(320, _heroBar.ClientSize.Width - 456);
-                _lblHeroKpi.Left = _lblHookBadge.Right + 10;
-                _lblHeroKpi.Width = Math.Max(140, maxRight - _lblHeroKpi.Left);
-            }
+            RelayoutHeroBar();
         }
 
         void LoadWallpaperFromPrefs()
@@ -1423,12 +1554,7 @@ namespace ViperConfig4
                 _lblHookBadge.ForeColor = UiTheme.Muted;
             }
             _lblBatBadge.Text = _snap.BatteryPercent >= 0 ? string.Format("{0}%{1}", _snap.BatteryPercent, _snap.Charging == 1 ? " ⚡" : "") : "BAT -";
-            _lblBatBadge.Left = _lblFwBadge.Right + 8;
-            if (_lblHeroKpi != null)
-            {
-                _lblHeroKpi.Left = _lblHookBadge.Right + 10;
-                _lblHeroKpi.Width = Math.Max(180, 660 - _lblHeroKpi.Left);
-            }
+            RelayoutHeroBar();
 
             if (_lblFwCurBig != null)
             {
@@ -1888,7 +2014,7 @@ namespace ViperConfig4
             SetStatus((allOk ? "✓ 已应用并读回校验（可 Ctrl+Z 撤销）：" : "⚠ 部分项目未通过：") + string.Join("  ", log), allOk ? UiTheme.Accent : UiTheme.Warn);
         }
 
-        // Bug ③ & 帧同步文案：回报率 < 8000 Hz 时锁定帧同步（显示原生帧同步已开启）并禁用 16K 开关
+        // Bug ③ & 帧同步三态一致性：严格区分「已选未写入草稿」「硬件实际低回报率」「已写入待断电重启」「硬件实际已生效」
         void UpdateFrameSyncControlsState()
         {
             if (_tglFrameSync == null || _tglOc16k == null || _lblFsPersist == null || _lbl16kPersist == null) return;
@@ -1902,27 +2028,96 @@ namespace ViperConfig4
             }
             var t = _snap.Sensor;
             bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
-            int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
-            bool can8kSync = (curRate >= 8000);
-            bool fsOn = can8kSync ? t.FrameSyncEnabled : true;
-            bool ocOn = can8kSync && t.Is16KActive && fsOn;
-            _tglFrameSync.SetCheckedSilent(fsOn);
-            _tglOc16k.SetCheckedSilent(ocOn);
-            _tglFrameSync.Enabled = can8kSync;
-            _tglOc16k.Enabled = can8kSync && fsOn;
-            if (!can8kSync)
+            int hwRate = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
+            int selRate = _selectedRate > 0 ? _selectedRate : hwRate;
+            bool rateDraftPending = (selRate != hwRate);
+
+            // 1) 已选目标回报率 < 8K，但尚未点击「应用」（硬件当前仍在 >= 8K）
+            if (selRate < 8000 && hwRate >= 8000)
             {
+                bool fsLive = t.FrameSyncEnabled;
+                bool ocLive = t.Is16KActive && fsLive;
+                _tglFrameSync.SetCheckedSilent(fsLive);
+                _tglOc16k.SetCheckedSilent(ocLive);
+                _tglFrameSync.Enabled = false;
+                _tglOc16k.Enabled = false;
+                string hwModeTxt = fsLive ? L("8K 锁相", "8K Sync") : L("8K 异步", "8K Async");
+                string targetLabel = selRate >= 1000 ? (selRate / 1000) + "K" : (selRate + "Hz");
+                _lblFsPersist.Text = string.Format(
+                    L("待应用 {0}：当前硬件仍为 {1}，点「应用」后启用原生分频锁相",
+                      "Pending {0}: hardware is still {1}; click Apply for native divider lock"),
+                    targetLabel, hwModeTxt);
+                _lblFsPersist.ForeColor = UiTheme.Warn;
+                _lbl16kPersist.Text = L("待应用低回报率（应用后 16K 不可用）", "16K unavailable once applied");
+                _lbl16kPersist.ForeColor = UiTheme.Warn;
+                return;
+            }
+
+            // 2) 已选目标回报率 8K，但尚未点击「应用」（硬件当前仍在 < 8K）
+            if (selRate >= 8000 && hwRate < 8000)
+            {
+                _tglFrameSync.SetCheckedSilent(true);
+                _tglOc16k.SetCheckedSilent(false);
+                _tglFrameSync.Enabled = false;
+                _tglOc16k.Enabled = false;
+                _lblFsPersist.Text = string.Format(
+                    L("待应用 8K：当前硬件仍为 {0}Hz 原生锁相，点「应用」后可手动开关",
+                      "Pending 8K: hardware is still {0}Hz native lock; click Apply first"),
+                    hwRate);
+                _lblFsPersist.ForeColor = UiTheme.Warn;
+                _lbl16kPersist.Text = L("点「应用」切至 8K 后可用", "Available after applying 8K");
+                _lbl16kPersist.ForeColor = UiTheme.Warn;
+                return;
+            }
+
+            // 3) 硬件实际运行在低于 8000 Hz（且未切草稿到 8K）
+            if (hwRate < 8000)
+            {
+                _tglFrameSync.SetCheckedSilent(true);
+                _tglOc16k.SetCheckedSilent(false);
+                _tglFrameSync.Enabled = false;
+                _tglOc16k.Enabled = false;
                 _lblFsPersist.Text = L(
                     "原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）",
                     "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only)");
                 _lblFsPersist.ForeColor = UiTheme.Accent;
                 _lbl16kPersist.Text = L("仅 8K 回报率下可用", "8K polling only");
+                _lbl16kPersist.ForeColor = UiTheme.Muted;
+                return;
+            }
+
+            // 4) 硬件实际运行在 8000 Hz（且目标草稿也为 8000 Hz）：允许开关，并显式区分「已写入待重启」状态
+            bool fsOn = t.FrameSyncEnabled;
+            bool ocOn = t.Is16KActive && fsOn;
+            bool fsEnablePendingReboot = isV7 && !t.PersistFrameSyncOff && !fsOn;
+            bool oc16kPendingReboot = isV7 && t.PersistOc16K && !t.Is16KActive;
+            _tglFrameSync.SetCheckedSilent(fsOn);
+            _tglOc16k.SetCheckedSilent(ocOn);
+            _tglFrameSync.Enabled = !rateDraftPending;
+            _tglOc16k.Enabled = !rateDraftPending && fsOn;
+
+            if (fsEnablePendingReboot)
+            {
+                _lblFsPersist.Text = L("● 已写入开启 · 请断电 5 秒以上重启后生效（当前仍为异步）",
+                                       "● Saved ON · Power-cycle OFF 5+s to take effect (still async)");
+                _lblFsPersist.ForeColor = UiTheme.Warn;
             }
             else
             {
                 _lblFsPersist.ForeColor = UiTheme.Muted;
-                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭", "● Reboot: OFF") : L("● 重启保持开启", "● Reboot: ON"))
+                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭（自由异步）", "● Reboot: OFF (Async)") : L("● 重启保持开启（8K 锁相）", "● Reboot: ON (8K Lock)"))
                                           : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
+            }
+
+            if (oc16kPendingReboot)
+            {
+                _lbl16kPersist.Text = L("● 已写入 16K · 请断电 5 秒以上重启后生效",
+                                        "● Saved 16K · Power-cycle OFF 5+s to take effect");
+                _lbl16kPersist.ForeColor = UiTheme.Warn;
+            }
+            else
+            {
+                _lbl16kPersist.ForeColor = UiTheme.Cyan;
                 _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
                                             : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("● 当前为 8K 帧率", "● Active: 8K"))
                                                     : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
@@ -1932,7 +2127,8 @@ namespace ViperConfig4
         void HighlightFpsButtons(bool enabled, int actualFps)
         {
             int[] fpsMap = new int[] { 0, 2000, 4000, 8000, 16000 };
-            int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            int hwRate = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
+            int curRate = _selectedRate > 0 ? _selectedRate : hwRate;
             for (int i = 1; i <= 4; i++)
             {
                 if (_fpsBtns[i] == null) continue;
@@ -1963,11 +2159,28 @@ namespace ViperConfig4
             }
             if (_lblFpsHint != null)
             {
-                if (curRate < 8000)
+                if (curRate < 8000 && curRate != hwRate)
+                {
+                    _lblFpsHint.Text = string.Format(
+                        L("已选目标回报率 {0} Hz（尚未写入）：点击「应用」后传感器 FPS 将自动跟随回报率",
+                          "Target polling {0} Hz (not applied yet): Sensor FPS will auto-follow after clicking Apply"),
+                        curRate);
+                    _lblFpsHint.ForeColor = UiTheme.Warn;
+                }
+                else if (curRate < 8000)
                 {
                     _lblFpsHint.Text = L(
                         "独立传感器 FPS 仅在 8000 Hz 回报率下可选（低于 8K 时自动跟随回报率，避免低回报率光标突跳）",
                         "Independent Sensor FPS is only available at 8000 Hz polling (auto-follow below 8K to prevent jumps)");
+                    _lblFpsHint.ForeColor = UiTheme.Warn;
+                }
+                else if (_fpsOverridePendingReboot && _selectedFpsMode > 0)
+                {
+                    int targetFps = ViperTransport.FpsModeToHz(_selectedFpsMode);
+                    _lblFpsHint.Text = string.Format(
+                        L("已写入目标 {0} FPS（请断电 5 秒以上重启后生效 · 当前硬件实测 {1} FPS）",
+                          "Saved target {0} FPS (power-cycle OFF 5+s to take effect · live {1} FPS)"),
+                        targetFps, actualFps);
                     _lblFpsHint.ForeColor = UiTheme.Warn;
                 }
                 else
@@ -2057,12 +2270,21 @@ namespace ViperConfig4
         void OnFrameSyncOr16KToggled()
         {
             if (_presetBusy) return;
-            int curRate = _selectedRate > 0 ? _selectedRate : (_snap != null && _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            int hwRate = (_snap != null && _snap.PollingRateHz > 0) ? _snap.PollingRateHz : 1000;
+            int curRate = _selectedRate > 0 ? _selectedRate : hwRate;
             if (curRate < 8000)
             {
                 UpdateFrameSyncControlsState();
                 SetStatus(L("原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭），16K 仅限 8000 Hz 回报率。",
                             "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only); 16K is 8000 Hz only."), UiTheme.Warn);
+                return;
+            }
+            if (!_previewMode && hwRate < 8000)
+            {
+                UpdateFrameSyncControlsState();
+                SetStatus(string.Format(
+                    L("当前鼠标硬件仍运行在 {0} Hz，请先点右下角「应用」切到 8000 Hz 后再切换帧同步 / 16K。",
+                      "Mouse hardware is still at {0} Hz. Click Apply to switch to 8000 Hz before toggling Frame Sync / 16K."), hwRate), UiTheme.Warn);
                 return;
             }
             bool fsOn = _tglFrameSync.Checked;

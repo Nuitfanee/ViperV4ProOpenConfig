@@ -39,6 +39,9 @@ namespace ViperConfig4
         Panel _fsSepLine;
         Label _lblFsRightTitle;
         readonly Label[] _lblLedTitles = new Label[3];
+        readonly Label[] _dpiLblX = new Label[5];
+        readonly Label[] _dpiLblY = new Label[5];
+        Label _lblLodLiftTitle, _lblLodLandTitle;
 
         // Page 0 & Page 6 联动的 Windows「提高指针精确度」控件
         ToggleSwitch _tglWinEppPerf, _tglWinEppSys;
@@ -54,21 +57,31 @@ namespace ViperConfig4
 
         void RelayoutAllPages(int availW, int availH)
         {
-            int w = Math.Max(840, availW);
+            // 始终使内容宽 <= 可视宽 availW，彻底消灭水平滚动条与右侧/底部白条
+            int w = Math.Max(520, availW);
             int gap = 16;
+            float scale = _dpiScale > 0.5f ? _dpiScale : 1.0f;
 
-            // --- Page 0: 双栏弹性 Bento 网格 ---
-            int leftW = (int)(w * 0.57);
-            if (leftW < 490) leftW = 490;
-            int rightX = leftW + gap;
-            int rightW = Math.Max(340, w - rightX);
+            // --- Page 0: 宽窗口双栏 Bento / 窄窗口或高系统缩放自动切换单列全宽 ---
+            bool singleCol = (w < (int)(980 * scale));
+            int leftW = singleCol ? w : Math.Max((int)(490 * Math.Min(1.25f, scale)), (int)(w * 0.56));
+            int rightX = singleCol ? 0 : (leftW + gap);
+            int rightW = singleCol ? w : Math.Max(340, w - rightX);
 
             if (_cardFreqHub != null)
             {
+                _cardFreqHub.Left = 0;
+                _cardFreqHub.Top = 0;
                 _cardFreqHub.Width = leftW;
-                if (_lblFpsCompare != null) _lblFpsCompare.Left = leftW - _lblFpsCompare.Width - 16;
-                int rLeft = 100, rGap = 5;
-                int rNormW = Math.Max(46, (leftW - rLeft - 16 - rGap * 6) / 7);
+                if (_lblFpsCompare != null)
+                {
+                    int cmpW = Math.Min(Math.Max(220, leftW - 210), Math.Max(274, (int)(280 * scale)));
+                    _lblFpsCompare.Width = cmpW;
+                    _lblFpsCompare.Left = leftW - cmpW - 16;
+                }
+                int rLeft = (int)(100 * Math.Min(1.25f, scale));
+                int rGap = 5;
+                int rNormW = Math.Max(44, (leftW - rLeft - 16 - rGap * 6) / 7);
                 for (int i = 0; i < _rateBtns.Length; i++)
                 {
                     if (_rateBtns[i] == null) continue;
@@ -79,7 +92,7 @@ namespace ViperConfig4
                 {
                     _pnlExpertFpsBlock.Width = leftW;
                     int gapF = 6;
-                    int fbW = Math.Max(82, (leftW - rLeft - 16 - gapF * 3) / 4);
+                    int fbW = Math.Max(78, (leftW - rLeft - 16 - gapF * 3) / 4);
                     int[] order = new int[] { 1, 2, 3, 4 };
                     for (int pos = 0; pos < order.Length; pos++)
                     {
@@ -92,29 +105,40 @@ namespace ViperConfig4
                 }
             }
 
+            int leftY = (_cardFreqHub != null) ? (_cardFreqHub.Bottom + 14) : 0;
+
             if (_cardFrameSync != null)
             {
+                _cardFrameSync.Left = 0;
+                _cardFrameSync.Top = leftY;
                 _cardFrameSync.Width = leftW;
+                _cardFrameSync.Height = scale >= 1.2f ? 118 : 108;
                 if (_lblSensorMode != null)
                 {
-                    _lblSensorMode.Left = 220;
-                    _lblSensorMode.Width = Math.Max(120, leftW - 236);
+                    int modeLeft = (int)(220 * Math.Min(1.2f, scale));
+                    _lblSensorMode.Left = modeLeft;
+                    _lblSensorMode.Width = Math.Max(120, leftW - modeLeft - 16);
                 }
                 int halfW = (leftW - 44) / 2;
+                int persistH = _cardFrameSync.Height - 72;
                 if (_tglFrameSync != null) _tglFrameSync.Left = 16 + halfW - 46;
-                if (_lblFsPersist != null) _lblFsPersist.Width = Math.Max(120, halfW - 4);
-                if (_fsSepLine != null) _fsSepLine.Left = 16 + halfW + 6;
+                if (_lblFsPersist != null) { _lblFsPersist.Width = Math.Max(120, halfW - 4); _lblFsPersist.Height = persistH; }
+                if (_fsSepLine != null) { _fsSepLine.Left = 16 + halfW + 6; _fsSepLine.Height = _cardFrameSync.Height - 54; }
                 int rx = 16 + halfW + 18;
                 if (_lblFsRightTitle != null) _lblFsRightTitle.Left = rx;
-                if (_lbl16kPersist != null) { _lbl16kPersist.Left = rx; _lbl16kPersist.Width = Math.Max(120, halfW - 4); }
+                if (_lbl16kPersist != null) { _lbl16kPersist.Left = rx; _lbl16kPersist.Width = Math.Max(120, halfW - 4); _lbl16kPersist.Height = persistH; }
                 if (_tglOc16k != null) _tglOc16k.Left = leftW - 60;
+                if (_cardFrameSync.Visible) leftY = _cardFrameSync.Bottom + 14;
             }
 
             if (_cardPresetHub != null)
             {
+                _cardPresetHub.Left = 0;
+                _cardPresetHub.Top = leftY;
                 _cardPresetHub.Width = leftW;
                 int pCardW = Math.Max(200, (leftW - 32 - 12) / 2);
-                int pCardH = 74;
+                int pCardH = scale >= 1.25f ? 80 : 74;
+                _cardPresetHub.Height = 50 + 2 * pCardH + 24;
                 for (int i = 0; i < 4; i++)
                 {
                     if (_presetBtns[i] == null) continue;
@@ -122,45 +146,71 @@ namespace ViperConfig4
                     _presetBtns[i].Location = new Point(16 + col * (pCardW + 12), 50 + row * (pCardH + 10));
                     _presetBtns[i].Size = new Size(pCardW, pCardH);
                 }
+                leftY = _cardPresetHub.Bottom + 14;
             }
+
+            int rightY = singleCol ? leftY : 0;
 
             if (_cardDpi != null)
             {
                 _cardDpi.Left = rightX;
+                _cardDpi.Top = rightY;
                 _cardDpi.Width = rightW;
                 if (_btnAddStage != null) _btnAddStage.Left = rightW - 166;
                 if (_btnDelStage != null) _btnDelStage.Left = rightW - 88;
                 int rowW = rightW - 28;
-                int numW = Math.Max(78, Math.Min(116, (rowW - 140) / 2));
+                int radW = Math.Max(66, (int)(68 * Math.Min(1.25f, scale)));
+                int lblW = Math.Max(22, (int)(22 * Math.Min(1.25f, scale)));
+                int numW = Math.Max(78, Math.Min(132, (rowW - radW - lblW * 2 - 42) / 2));
+                int xLx = 10 + radW + 6;
+                int xNx = xLx + lblW + 2;
+                int xLy = xNx + numW + 12;
+                int xNy = xLy + lblW + 2;
                 for (int i = 0; i < 5; i++)
                 {
                     if (_dpiRows[i] == null) continue;
                     _dpiRows[i].Width = rowW;
-                    if (_dpiX[i] != null) _dpiX[i].Width = numW;
-                    if (_dpiY[i] != null) _dpiY[i].Width = numW;
+                    if (_dpiRadios[i] != null) _dpiRadios[i].Width = radW;
+                    if (_dpiLblX[i] != null) _dpiLblX[i].Left = xLx;
+                    if (_dpiX[i] != null) { _dpiX[i].Left = xNx; _dpiX[i].Width = numW; }
+                    if (_dpiLblY[i] != null) _dpiLblY[i].Left = xLy;
+                    if (_dpiY[i] != null) { _dpiY[i].Left = xNy; _dpiY[i].Width = numW; }
                 }
+                rightY = _cardDpi.Bottom + 14;
             }
 
             if (_cardLod != null)
             {
                 _cardLod.Left = rightX;
+                _cardLod.Top = rightY;
                 _cardLod.Width = rightW;
-                int sldW = Math.Max(110, rightW - 224);
-                if (_sldLodLift != null) _sldLodLift.Width = sldW;
-                if (_sldLodLand != null) _sldLodLand.Width = sldW;
-                if (_lblLodLiftVal != null) _lblLodLiftVal.Left = 82 + sldW + 6;
-                if (_lblLodLandVal != null) _lblLodLandVal.Left = 82 + sldW + 6;
+                int titleW = Math.Max(64, (int)(68 * Math.Min(1.25f, scale)));
+                int valW = Math.Max(128, (int)(134 * Math.Min(1.3f, scale)));
+                int sldX = 16 + titleW + 4;
+                int valLeft = rightW - valW - 14;
+                int sldW = Math.Max(100, valLeft - sldX - 8);
+                if (_lblLodLiftTitle != null) _lblLodLiftTitle.Width = titleW;
+                if (_lblLodLandTitle != null) _lblLodLandTitle.Width = titleW;
+                if (_sldLodLift != null) { _sldLodLift.Left = sldX; _sldLodLift.Width = sldW; }
+                if (_sldLodLand != null) { _sldLodLand.Left = sldX; _sldLodLand.Width = sldW; }
+                if (_lblLodLiftVal != null) { _lblLodLiftVal.Left = valLeft; _lblLodLiftVal.Width = valW; }
+                if (_lblLodLandVal != null) { _lblLodLandVal.Left = valLeft; _lblLodLandVal.Width = valW; }
+                if (_cmbLodPreset != null) _cmbLodPreset.Width = Math.Min(320, Math.Max(220, rightW - 32));
+                rightY = _cardLod.Bottom + 14;
             }
 
             if (_cardPwr != null)
             {
                 _cardPwr.Left = rightX;
+                _cardPwr.Top = rightY;
                 _cardPwr.Width = rightW;
+                rightY = _cardPwr.Bottom + 14;
             }
 
             if (_cardWinEpp != null)
             {
                 _cardWinEpp.Left = rightX;
+                _cardWinEpp.Top = rightY;
                 _cardWinEpp.Width = rightW;
                 if (_tglWinEppPerf != null) _tglWinEppPerf.Left = rightW - 60;
                 if (_btnForceOffEppPerf != null) _btnForceOffEppPerf.Left = rightW - 154;
@@ -210,16 +260,7 @@ namespace ViperConfig4
             }
 
             // --- Page 3: 按键与宏 ---
-            if (_pages[3] != null)
-            {
-                foreach (Control c in _pages[3].Controls)
-                {
-                    var cp = c as CardPanel;
-                    if (cp != null) cp.Width = w;
-                }
-                if (_btnResetDpiBtn != null) _btnResetDpiBtn.Left = w - 180;
-                if (_lblDpiBtnWarn != null) _lblDpiBtnWarn.Width = Math.Max(200, w - 32);
-            }
+            RelayoutKeysAndMacrosPage(w);
 
             // --- Page 4: 8K 实测与配对 ---
             if (_cardRaw != null)
@@ -229,12 +270,18 @@ namespace ViperConfig4
                 if (_lblRawStats != null) _lblRawStats.Width = w - 32;
                 if (_timingGraph != null) _timingGraph.Width = w - 32;
             }
+            if (_cardMatcher != null)
+            {
+                _cardMatcher.Width = w;
+                if (_btnOpenMatcher != null) _btnOpenMatcher.Left = w - _btnOpenMatcher.Width - 18;
+                if (_lblMatcherHint != null) _lblMatcherHint.Width = Math.Max(200, w - 236);
+            }
             if (_pages[4] != null)
             {
                 foreach (Control c in _pages[4].Controls)
                 {
                     var cp = c as CardPanel;
-                    if (cp != null && cp != _cardRaw && cp != _cardBtnsRo) cp.Width = w;
+                    if (cp != null && cp != _cardRaw && cp != _cardBtnsRo && cp != _cardMatcher) cp.Width = w;
                 }
             }
             if (_cardBtnsRo != null)
@@ -257,21 +304,23 @@ namespace ViperConfig4
                 if (_btnCheckUpdate != null) _btnCheckUpdate.Left = w - 292;
                 if (_btnOpenOfficial != null) _btnOpenOfficial.Left = w - 150;
                 if (_lblFwCheckResult != null) _lblFwCheckResult.Width = w - 32;
+                if (_cmbReleases != null) _cmbReleases.Width = Math.Max(220, Math.Min(540, w - 340));
                 if (_lblFwSha != null) _lblFwSha.Left = w - _lblFwSha.Width - 16;
                 if (_txtChangelog != null) _txtChangelog.Width = w - 32;
-                // 4 个固件页操作按钮随卡片宽度自适应四等分，防止窄窗口重叠
+                // 4 个固件页操作按钮随卡片宽度自适应四等分，防止窄窗口溢出或重叠
                 int fwBtnGap = 10;
-                int fwBtnW = Math.Max(160, (w - 32 - fwBtnGap * 3) / 4);
+                int fwBtnW = Math.Max(120, (w - 32 - fwBtnGap * 3) / 4);
                 Button[] fwBtns = new[] { _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp };
                 for (int bi = 0; bi < fwBtns.Length; bi++)
                 {
                     if (fwBtns[bi] == null) continue;
-                    fwBtns[bi].Left = 16 + bi * (fwBtnW + fwBtnGap);
-                    fwBtns[bi].Width = fwBtnW;
+                    int left = 16 + bi * (fwBtnW + fwBtnGap);
+                    fwBtns[bi].Left = left;
+                    fwBtns[bi].Width = (bi == fwBtns.Length - 1) ? Math.Max(120, w - 16 - left) : fwBtnW;
                 }
             }
 
-            // --- Page 6: 独立「设置」页（双栏零滚轮自适应） ---
+            // --- Page 6: 独立「设置」页（宽窗双栏 / 窄窗或高缩放自动单列） ---
             if (_cardAppTheme != null)
             {
                 _cardAppTheme.Width = w;
@@ -284,9 +333,13 @@ namespace ViperConfig4
                     _themeSwatches[i].Width = swW;
                 }
             }
-            int setHalfW = (w - gap) / 2;
+            bool setSingleCol = (w < (int)(860 * Math.Min(1.3f, scale)));
+            int setHalfW = setSingleCol ? w : (w - gap) / 2;
+            int setMidY = (_cardAppTheme != null) ? (_cardAppTheme.Bottom + 14) : 186;
             if (_cardAppBg != null)
             {
+                _cardAppBg.Left = 0;
+                _cardAppBg.Top = setMidY;
                 _cardAppBg.Width = setHalfW;
                 if (_lblAppBgPath != null) _lblAppBgPath.Width = Math.Max(120, setHalfW - 32);
                 int fBtnW = Math.Max(78, (setHalfW - 32 - 12) / 3);
@@ -308,9 +361,11 @@ namespace ViperConfig4
             }
             if (_cardAppAlpha != null)
             {
-                int ax = setHalfW + gap;
-                int aw = w - ax;
+                int ax = setSingleCol ? 0 : (setHalfW + gap);
+                int ay = setSingleCol && _cardAppBg != null ? (_cardAppBg.Bottom + 14) : setMidY;
+                int aw = setSingleCol ? w : (w - ax);
                 _cardAppAlpha.Left = ax;
+                _cardAppAlpha.Top = ay;
                 _cardAppAlpha.Width = aw;
                 if (_sldAppDim != null) _sldAppDim.Width = aw - 32;
                 if (_sldAppCard != null) _sldAppCard.Width = aw - 32;
@@ -325,6 +380,9 @@ namespace ViperConfig4
             }
             if (_cardAppSys != null)
             {
+                int sysTop = Math.Max(_cardAppBg != null ? _cardAppBg.Bottom : 0, _cardAppAlpha != null ? _cardAppAlpha.Bottom : 0) + 14;
+                _cardAppSys.Left = 0;
+                _cardAppSys.Top = sysTop;
                 _cardAppSys.Width = w;
                 if (_tglWinEppSys != null) _tglWinEppSys.Left = w - 62;
                 if (_btnForceOffEppSys != null) _btnForceOffEppSys.Left = w - 200;
@@ -360,6 +418,7 @@ namespace ViperConfig4
                     if (_cardDbg != null) _cardDbg.Visible = false;
                 }
             }
+            DoResponsiveRelayout();
         }
 
         // ====================================================================
@@ -418,6 +477,14 @@ namespace ViperConfig4
                     HighlightFpsButtons(canFps, _snap.Sensor.Valid ? _snap.Sensor.ActualSensorFps() : 0);
                     UpdateFrameSyncControlsState();
                     UpdateHeroKpi();
+                    int hwRateNow = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
+                    if (hz != hwRateNow)
+                    {
+                        SetStatus(string.Format(
+                            L("已选目标回报率 {0} Hz（尚未写入，点击右下角「应用」生效；当前鼠标硬件仍运行在 {1} Hz）",
+                              "Selected target {0} Hz (not applied yet — click Apply to write; hardware still at {1} Hz)"),
+                            hz, hwRateNow), UiTheme.Warn);
+                    }
                     MarkDirty(true);
                 };
                 _rateBtns[i] = b;
@@ -640,7 +707,7 @@ namespace ViperConfig4
                     if (!_loadingUi) MarkDirty(true);
                 };
                 row.Controls.AddRange(new Control[] { rad, lx, nx, ly, ny });
-                _dpiRadios[i] = rad; _dpiX[i] = nx; _dpiY[i] = ny; _dpiRows[i] = row;
+                _dpiRadios[i] = rad; _dpiLblX[i] = lx; _dpiLblY[i] = ly; _dpiX[i] = nx; _dpiY[i] = ny; _dpiRows[i] = row;
                 cDpi.Controls.Add(row);
             }
             p.Controls.Add(cDpi);
@@ -661,11 +728,13 @@ namespace ViperConfig4
             _cmbLodPreset.SelectedIndex = 1;
 
             var lLift = new Label { Text = L("抬升断开", "Lift-Off"), Location = new Point(16, 82), Size = new Size(64, 20), ForeColor = UiTheme.Muted };
+            _lblLodLiftTitle = lLift;
             _sldLodLift = new SmoothSlider { Location = new Point(82, 76), Size = new Size(206, 30), Minimum = 2, Maximum = 26, Compact = true, Accent = UiTheme.Accent };
             _sldLodLift.SetValueImmediate(11);
             _lblLodLiftVal = new Label { Text = "11", Location = new Point(294, 82), Size = new Size(124, 20), ForeColor = UiTheme.Accent, Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
 
             var lLand = new Label { Text = L("落回恢复", "Landing"), Location = new Point(16, 114), Size = new Size(64, 20), ForeColor = UiTheme.Muted };
+            _lblLodLandTitle = lLand;
             _sldLodLand = new SmoothSlider { Location = new Point(82, 108), Size = new Size(206, 30), Minimum = 1, Maximum = 25, Compact = true, Accent = UiTheme.Cyan };
             _sldLodLand.SetValueImmediate(3);
             _lblLodLandVal = new Label { Text = "3", Location = new Point(294, 114), Size = new Size(124, 20), ForeColor = UiTheme.Cyan, Font = new Font("Microsoft YaHei UI", 8.4f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight };
@@ -1064,6 +1133,7 @@ namespace ViperConfig4
                 ForeColor = UiTheme.Text,
                 BorderStyle = BorderStyle.FixedSingle
             };
+            UiTheme.ApplyDarkScrollbars(_lvButtons);
             _lvButtons.Columns.Add(L("按键 ID", "Btn ID"), 96);
             _lvButtons.Columns.Add(L("名称", "Name"), 180);
             _lvButtons.Columns.Add(L("标准层 (Layer 0)", "Standard (Layer 0)"), 360);
@@ -1165,6 +1235,7 @@ namespace ViperConfig4
                 BorderStyle = BorderStyle.FixedSingle,
                 Font = new Font("Microsoft YaHei UI", 9.1f)
             };
+            UiTheme.ApplyDarkScrollbars(_txtChangelog);
 
             int fwGap = 10;
             int fwW = (CARD_W - 32 - fwGap * 3) / 4;

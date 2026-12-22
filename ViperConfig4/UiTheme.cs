@@ -22,6 +22,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Windows.Forms;
 
 namespace ViperConfig4
 {
@@ -289,6 +290,70 @@ namespace ViperConfig4
                     g.FillRectangle(br, 0, 0, w, h);
             }
             return bmp;
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        static extern int SetWindowTheme(IntPtr hWnd, string pszSubAppName, string pszSubIdList);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true)]
+        static extern int SetPreferredAppMode(int preferredAppMode);
+
+        [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true)]
+        static extern void FlushMenuThemes();
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        static bool _appDarkModeInited;
+
+        /// <summary>
+        /// 在进程级启用 Windows 10 1903+ / Windows 11 暗黑控件主题（ForceDark），确保即便系统处于浅色模式滚动条也保持深色。
+        /// </summary>
+        public static void EnsureAppDarkMode()
+        {
+            if (_appDarkModeInited) return;
+            _appDarkModeInited = true;
+            try
+            {
+                SetPreferredAppMode(2); // ForceDark
+                FlushMenuThemes();
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// 为 WinForms 原生滚动容器/列表启用 Windows 10/11 原生暗黑滚动条（老系统自动静默忽略）。
+        /// </summary>
+        public static void ApplyDarkScrollbars(Control c)
+        {
+            if (c == null) return;
+            EnsureAppDarkMode();
+            if (c.IsHandleCreated)
+            {
+                try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
+            }
+            else
+            {
+                c.HandleCreated += (s, e) => {
+                    EnsureAppDarkMode();
+                    try { SetWindowTheme(c.Handle, "DarkMode_Explorer", null); } catch { }
+                };
+            }
+        }
+
+        /// <summary>
+        /// 启用 DWM 暗黑窗体框架属性（Windows 10 1903+ / Windows 11），避免系统绘制浅色边条。
+        /// </summary>
+        public static void ApplyDarkWindowFrame(Form f)
+        {
+            if (f == null || !f.IsHandleCreated) return;
+            try
+            {
+                int val = 1;
+                DwmSetWindowAttribute(f.Handle, 20, ref val, sizeof(int));
+                DwmSetWindowAttribute(f.Handle, 19, ref val, sizeof(int));
+            }
+            catch { }
         }
     }
 

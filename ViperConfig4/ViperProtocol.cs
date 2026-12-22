@@ -361,13 +361,14 @@ namespace ViperConfig4
                                 {
                                     string[] parts = path.Split('#');
                                     string inst = parts.Length > 2 ? parts[2] : path;
+                                    string shortInst = inst.Length > 10 ? inst.Substring(0, 10) : inst;
                                     string mode = attr.ProductID == 0x00E5 ? "USB 有线 (00E5)" : "HyperSpeed 无线 (00E6)";
                                     list.Add(new DeviceEntry
                                     {
                                         Pid = attr.ProductID,
                                         Path = path,
                                         InstanceId = inst,
-                                        DisplayName = string.Format("Viper V4 Pro · {0} [{1}]", mode, inst)
+                                        DisplayName = string.Format("{0} [{1}]", mode, shortInst)
                                     });
                                 }
                             }

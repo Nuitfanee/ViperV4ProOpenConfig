@@ -89,6 +89,7 @@ namespace ViperConfig4
             BackColor = BG;
             ForeColor = TXT;
             ItemHeight = 23;
+            UiTheme.ApplyDarkScrollbars(this);
         }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
@@ -136,10 +137,18 @@ namespace ViperConfig4
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
             BackColor = UiTheme.Bg;
+            AutoScrollMargin = new Size(0, 16);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            UiTheme.ApplyDarkScrollbars(this);
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
+            e.Graphics.Clear(UiTheme.Bg);
             var wp = UiTheme.CachedWallpaper;
             if (wp != null)
             {
@@ -157,10 +166,6 @@ namespace ViperConfig4
                     }
                 }
                 e.Graphics.DrawImage(wp, new Rectangle(0, 0, Width, Height), new Rectangle(ox, oy, Width, Height), GraphicsUnit.Pixel);
-            }
-            else
-            {
-                e.Graphics.Clear(UiTheme.Bg);
             }
         }
     }
