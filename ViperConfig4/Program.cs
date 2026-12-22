@@ -32,6 +32,7 @@ namespace ViperConfig4
             try { SetProcessDPIAware(); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            UiTheme.EnsureAppDarkMode();
 
             bool selftest = false, preview = false;
             bool zh = System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);

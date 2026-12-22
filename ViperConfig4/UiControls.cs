@@ -92,15 +92,32 @@ namespace ViperConfig4
             UiTheme.ApplyDarkScrollbars(this);
         }
 
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try
+            {
+                using (var g = CreateGraphics())
+                {
+                    float scale = Math.Max(1.0f, g.DpiX / 96.0f);
+                    int targetH = Math.Max(23, (int)Math.Round(23f * scale));
+                    if (ItemHeight != targetH) ItemHeight = targetH;
+                }
+            }
+            catch { }
+        }
+
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            bool selected = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+            bool isEdit = (e.State & DrawItemState.ComboBoxEdit) != 0;
+            bool selected = (e.State & DrawItemState.Selected) != 0 && !isEdit;
             Color bg = !Enabled ? BG_DIS : (selected ? UiTheme.AccentSoft : BG);
             using (var br = new SolidBrush(bg)) e.Graphics.FillRectangle(br, e.Bounds);
             if (e.Index < 0 || e.Index >= Items.Count) return;
             Color fg = !Enabled ? TXT_DIS : (selected ? UiTheme.Accent : TXT);
             string text = GetItemText(Items[e.Index]);
-            var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, e.Bounds.Width - 12, e.Bounds.Height);
+            int padRight = isEdit ? 4 : 12;
+            var r = new Rectangle(e.Bounds.X + 8, e.Bounds.Y, Math.Max(8, e.Bounds.Width - 8 - padRight), e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, text, Font, r, fg, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
         }
 
@@ -132,6 +149,10 @@ namespace ViperConfig4
     {
         public bool IsWallpaperRoot = false;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
+        const int SB_HORZ = 0;
+
         public PageCanvasPanel()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
@@ -140,10 +161,23 @@ namespace ViperConfig4
             AutoScrollMargin = new Size(0, 16);
         }
 
+        public void HideHorizontalScrollBar()
+        {
+            try
+            {
+                HorizontalScroll.Maximum = 0;
+                HorizontalScroll.Enabled = false;
+                HorizontalScroll.Visible = false;
+                if (IsHandleCreated) ShowScrollBar(Handle, SB_HORZ, false);
+            }
+            catch { }
+        }
+
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
             UiTheme.ApplyDarkScrollbars(this);
+            HideHorizontalScrollBar();
         }
 
         protected override void OnPaintBackground(PaintEventArgs e)
@@ -246,16 +280,16 @@ namespace ViperConfig4
             if (!string.IsNullOrEmpty(CardTitle))
             {
                 // PCL2 风格标题左侧 3×14px 主题色圆角指示条
-                using (var pill = UiTheme.RoundRect(new RectangleF(14, 15, 3.5f, 14f), 1.7f))
+                using (var pill = UiTheme.RoundRect(new RectangleF(14, 13, 3.5f, 15f), 1.7f))
                 using (var br = new SolidBrush(UiTheme.Accent))
                     g.FillPath(br, pill);
 
                 using (var f = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold))
                 {
-                    var sz = TextRenderer.MeasureText(g, CardTitle, f, new Size(Width - 40, 24), TextFormatFlags.NoPrefix);
-                    var tr = new Rectangle(24, 10, Math.Min(sz.Width + 8, Width - 40), 24);
-                    TextRenderer.DrawText(g, CardTitle, f, tr, UiTheme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                    titleRight = tr.Right + 12;
+                    var sz = TextRenderer.MeasureText(g, CardTitle, f, new Size(Math.Max(40, Width - 40), 32), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                    var tr = new Rectangle(24, 5, Math.Min(sz.Width + 10, Math.Max(40, Width - 40)), 30);
+                    TextRenderer.DrawText(g, CardTitle, f, tr, UiTheme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                    titleRight = tr.Right + 10;
                 }
             }
 
@@ -263,8 +297,8 @@ namespace ViperConfig4
             {
                 using (var f = new Font("Microsoft YaHei UI", 8.3f))
                 {
-                    var sr = new Rectangle(titleRight, 11, Width - 16 - titleRight, 22);
-                    TextRenderer.DrawText(g, CardSubtitle, f, sr, SubtitleColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    var sr = new Rectangle(titleRight, 6, Width - 16 - titleRight, 28);
+                    TextRenderer.DrawText(g, CardSubtitle, f, sr, SubtitleColor, TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
                 }
             }
 
@@ -877,30 +911,40 @@ namespace ViperConfig4
                 g.FillPath(br, barPath);
 
             string tag = IsActive ? (ActiveTagText ?? "生效中") : BadgeText;
+            int tagLeft = Width - 12;
             using (var fTag = new Font("Microsoft YaHei UI", 7.3f, FontStyle.Bold))
             {
-                Size sz = TextRenderer.MeasureText(tag, fTag);
-                var pr = new Rectangle(Width - sz.Width - 11, 8, sz.Width + 5, 17);
+                Size sz = TextRenderer.MeasureText(g, tag ?? "", fTag, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                int prW = sz.Width + 10;
+                int prH = Math.Max(18, sz.Height + 4);
+                var pr = new Rectangle(Math.Max(12, Width - prW - 8), 7, prW, prH);
+                tagLeft = pr.Left;
                 using (var pp = UiTheme.RoundRect(pr, 4))
                 using (var br = new SolidBrush(Enabled ? (IsActive ? Accent : Color.FromArgb(34, Accent)) : Color.FromArgb(24, 34, 50)))
                     g.FillPath(br, pp);
                 TextRenderer.DrawText(g, tag, fTag, pr,
                     Enabled ? (IsActive ? Color.FromArgb(6, 18, 22) : Accent) : UiTheme.Dim,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             }
 
+            int subTop = 32;
             using (var fTitle = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold))
             {
-                TextRenderer.DrawText(g, TitleText, fTitle, new Rectangle(12, 8, Width - 62, 20),
+                Size tsz = TextRenderer.MeasureText(g, TitleText ?? "", fTitle, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                int th = Math.Max(20, tsz.Height + 2);
+                int tw = Math.Max(40, tagLeft - 16);
+                TextRenderer.DrawText(g, TitleText, fTitle, new Rectangle(12, 7, tw, th),
                     Enabled ? (IsActive ? Accent : UiTheme.Text) : UiTheme.Dim,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                subTop = 7 + th + 3;
             }
 
             using (var fSub = new Font("Microsoft YaHei UI", 7.8f))
             {
-                TextRenderer.DrawText(g, SubText, fSub, new Rectangle(12, 30, Width - 18, 30),
+                int subH = Math.Max(24, Height - subTop - 6);
+                TextRenderer.DrawText(g, SubText, fSub, new Rectangle(12, subTop, Math.Max(40, Width - 18), subH),
                     Enabled ? UiTheme.Muted : Color.FromArgb(72, 86, 108),
-                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
+                    TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
             }
         }
     }

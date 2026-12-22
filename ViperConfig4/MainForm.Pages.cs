@@ -37,7 +37,9 @@ namespace ViperConfig4
         CardPanel _cardFeelAdv, _cardAngle, _cardDyn, _cardRaw, _cardBtnsRo, _cardFwCur, _cardFwUpd;
         CardPanel _cardAppTheme, _cardAppBg, _cardAppAlpha, _cardAppSys;
         Panel _fsSepLine;
-        Label _lblFsRightTitle;
+        Label _lblFsLeftTitle, _lblFsRightTitle;
+        Label _lblUsbRateTitle, _lblSensorFpsTitle;
+        Label _lblSleepTitle, _lblLowBatTitle;
         readonly Label[] _lblLedTitles = new Label[3];
         readonly Label[] _dpiLblX = new Label[5];
         readonly Label[] _dpiLblY = new Label[5];
@@ -57,40 +59,71 @@ namespace ViperConfig4
 
         void RelayoutAllPages(int availW, int availH)
         {
-            // 始终使内容宽 <= 可视宽 availW，彻底消灭水平滚动条与右侧/底部白条
-            int w = Math.Max(520, availW);
+            // 严格保证所有内容宽度 <= availW，彻底杜绝水平滚动条与右侧/底部白边
+            int w = Math.Max(480, availW);
             int gap = 16;
             float scale = _dpiScale > 0.5f ? _dpiScale : 1.0f;
 
-            // --- Page 0: 宽窗口双栏 Bento / 窄窗口或高系统缩放自动切换单列全宽 ---
-            bool singleCol = (w < (int)(980 * scale));
-            int leftW = singleCol ? w : Math.Max((int)(490 * Math.Min(1.25f, scale)), (int)(w * 0.56));
+            // --- Page 0: 按真实 DPI 需求动态切换单列全宽 / 双栏 Bento，保证右栏永不被裁切 ---
+            int minLeftW = Math.Max(490, (int)Math.Ceiling(490f * scale));
+            int minRightW = Math.Max(400, (int)Math.Ceiling(400f * scale));
+            bool singleCol = (w < minLeftW + gap + minRightW);
+            int leftW = singleCol ? w : Math.Max(minLeftW, Math.Min(w - gap - minRightW, (int)(w * 0.56)));
             int rightX = singleCol ? 0 : (leftW + gap);
-            int rightW = singleCol ? w : Math.Max(340, w - rightX);
+            int rightW = singleCol ? w : Math.Max(minRightW, w - rightX);
 
             if (_cardFreqHub != null)
             {
                 _cardFreqHub.Left = 0;
                 _cardFreqHub.Top = 0;
                 _cardFreqHub.Width = leftW;
+
+                int freqTitleW;
+                using (var fCardTitle = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold))
+                    freqTitleW = MeasureTextSize(_cardFreqHub.CardTitle, fCardTitle).Width + 36;
                 if (_lblFpsCompare != null)
                 {
-                    int cmpW = Math.Min(Math.Max(220, leftW - 210), Math.Max(274, (int)(280 * scale)));
+                    int cmpH = Math.Max(22, MeasureTextSize("USB 8000Hz", _lblFpsCompare.Font).Height + 4);
+                    int cmpW = Math.Max(160, leftW - freqTitleW - 20);
+                    _lblFpsCompare.Height = cmpH;
+                    _lblFpsCompare.Top = Math.Max(8, (39 - cmpH) / 2);
                     _lblFpsCompare.Width = cmpW;
                     _lblFpsCompare.Left = leftW - cmpW - 16;
                 }
-                int rLeft = (int)(100 * Math.Min(1.25f, scale));
+
+                int usbLblW = (_lblUsbRateTitle != null) ? MeasureTextSize(_lblUsbRateTitle.Text, _lblUsbRateTitle.Font).Width + 6 : 84;
+                int fpsLblW = (_lblSensorFpsTitle != null) ? MeasureTextSize(_lblSensorFpsTitle.Text, _lblSensorFpsTitle.Font).Width + 6 : 84;
+                int rLblW = Math.Max(80, Math.Max(usbLblW, fpsLblW));
+                int rBtnH = Math.Max(32, (int)Math.Round(30f * scale));
+                int rLeft = 16 + rLblW + 8;
                 int rGap = 5;
-                int rNormW = Math.Max(44, (leftW - rLeft - 16 - rGap * 6) / 7);
+                int rNormW = Math.Max(42, (leftW - rLeft - 16 - rGap * 6) / 7);
+                if (_lblUsbRateTitle != null)
+                {
+                    _lblUsbRateTitle.Width = rLblW;
+                    _lblUsbRateTitle.Height = Math.Max(20, MeasureTextSize(_lblUsbRateTitle.Text, _lblUsbRateTitle.Font).Height + 2);
+                    _lblUsbRateTitle.Top = 48 + Math.Max(0, (rBtnH - _lblUsbRateTitle.Height) / 2);
+                }
                 for (int i = 0; i < _rateBtns.Length; i++)
                 {
                     if (_rateBtns[i] == null) continue;
                     _rateBtns[i].Left = rLeft + i * (rNormW + rGap);
-                    _rateBtns[i].Width = rNormW;
+                    _rateBtns[i].Top = 48;
+                    _rateBtns[i].Size = new Size(rNormW, rBtnH);
                 }
+
+                int freqBottom = 48 + rBtnH + 14;
                 if (_pnlExpertFpsBlock != null)
                 {
+                    _pnlExpertFpsBlock.Top = 48 + rBtnH + 8;
                     _pnlExpertFpsBlock.Width = leftW;
+                    int fBtnH = Math.Max(30, (int)Math.Round(29f * scale));
+                    if (_lblSensorFpsTitle != null)
+                    {
+                        _lblSensorFpsTitle.Width = rLblW;
+                        _lblSensorFpsTitle.Height = Math.Max(20, MeasureTextSize(_lblSensorFpsTitle.Text, _lblSensorFpsTitle.Font).Height + 2);
+                        _lblSensorFpsTitle.Top = 4 + Math.Max(0, (fBtnH - _lblSensorFpsTitle.Height) / 2);
+                    }
                     int gapF = 6;
                     int fbW = Math.Max(78, (leftW - rLeft - 16 - gapF * 3) / 4);
                     int[] order = new int[] { 1, 2, 3, 4 };
@@ -99,10 +132,25 @@ namespace ViperConfig4
                         var b = _fpsBtns[order[pos]];
                         if (b == null) continue;
                         b.Left = rLeft + pos * (fbW + gapF);
-                        b.Width = fbW;
+                        b.Top = 4;
+                        b.Size = new Size(fbW, fBtnH);
                     }
-                    if (_lblFpsHint != null) _lblFpsHint.Width = leftW - 32;
+                    int hintTop = 4 + fBtnH + 6;
+                    int hintH = 20;
+                    if (_lblFpsHint != null)
+                    {
+                        int hintW = Math.Max(200, leftW - 32);
+                        Size hsz = TextRenderer.MeasureText(_lblFpsHint.Text, _lblFpsHint.Font,
+                            new Size(hintW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                        hintH = Math.Max(18, hsz.Height + 4);
+                        _lblFpsHint.Location = new Point(16, hintTop);
+                        _lblFpsHint.Size = new Size(hintW, hintH);
+                    }
+                    _pnlExpertFpsBlock.Height = hintTop + hintH + 6;
+                    if (_pnlExpertFpsBlock.Visible)
+                        freqBottom = _pnlExpertFpsBlock.Bottom + 4;
                 }
+                _cardFreqHub.Height = freqBottom;
             }
 
             int leftY = (_cardFreqHub != null) ? (_cardFreqHub.Bottom + 14) : 0;
@@ -112,22 +160,40 @@ namespace ViperConfig4
                 _cardFrameSync.Left = 0;
                 _cardFrameSync.Top = leftY;
                 _cardFrameSync.Width = leftW;
-                _cardFrameSync.Height = scale >= 1.2f ? 118 : 108;
                 if (_lblSensorMode != null)
                 {
-                    int modeLeft = (int)(220 * Math.Min(1.2f, scale));
-                    _lblSensorMode.Left = modeLeft;
-                    _lblSensorMode.Width = Math.Max(120, leftW - modeLeft - 16);
+                    int fsTitleW;
+                    using (var fCardTitle = new Font("Microsoft YaHei UI", 10.0f, FontStyle.Bold))
+                        fsTitleW = MeasureTextSize(_cardFrameSync.CardTitle, fCardTitle).Width + 36;
+                    int modeH = Math.Max(22, MeasureTextSize("Mode A", _lblSensorMode.Font).Height + 4);
+                    _lblSensorMode.Height = modeH;
+                    _lblSensorMode.Top = Math.Max(8, (39 - modeH) / 2);
+                    _lblSensorMode.Left = fsTitleW;
+                    _lblSensorMode.Width = Math.Max(120, leftW - fsTitleW - 16);
                 }
                 int halfW = (leftW - 44) / 2;
-                int persistH = _cardFrameSync.Height - 72;
-                if (_tglFrameSync != null) _tglFrameSync.Left = 16 + halfW - 46;
-                if (_lblFsPersist != null) { _lblFsPersist.Width = Math.Max(120, halfW - 4); _lblFsPersist.Height = persistH; }
-                if (_fsSepLine != null) { _fsSepLine.Left = 16 + halfW + 6; _fsSepLine.Height = _cardFrameSync.Height - 54; }
+                int titleH = (_lblFsLeftTitle != null) ? Math.Max(22, MeasureTextSize(_lblFsLeftTitle.Text, _lblFsLeftTitle.Font).Height + 2) : 22;
+                int descTop = 46 + titleH + 4;
+                int descW = Math.Max(120, halfW - 4);
+                int fsH = (_lblFsPersist != null)
+                    ? TextRenderer.MeasureText(string.IsNullOrEmpty(_lblFsPersist.Text) ? "两行占位文本\n第二行占位文本" : _lblFsPersist.Text,
+                        _lblFsPersist.Font, new Size(descW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6
+                    : 36;
+                int k16H = (_lbl16kPersist != null)
+                    ? TextRenderer.MeasureText(string.IsNullOrEmpty(_lbl16kPersist.Text) ? "两行占位文本\n第二行占位文本" : _lbl16kPersist.Text,
+                        _lbl16kPersist.Font, new Size(descW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6
+                    : 36;
+                int persistH = Math.Max((int)Math.Ceiling(36f * scale), Math.Max(fsH, k16H));
+                _cardFrameSync.Height = descTop + persistH + 10;
+
+                if (_lblFsLeftTitle != null) { _lblFsLeftTitle.Location = new Point(16, 46); _lblFsLeftTitle.Width = Math.Max(100, halfW - 52); }
+                if (_tglFrameSync != null) _tglFrameSync.Location = new Point(16 + halfW - 46, 44);
+                if (_lblFsPersist != null) { _lblFsPersist.Location = new Point(16, descTop); _lblFsPersist.Size = new Size(descW, persistH); }
+                if (_fsSepLine != null) { _fsSepLine.Location = new Point(16 + halfW + 6, 44); _fsSepLine.Height = _cardFrameSync.Height - 54; }
                 int rx = 16 + halfW + 18;
-                if (_lblFsRightTitle != null) _lblFsRightTitle.Left = rx;
-                if (_lbl16kPersist != null) { _lbl16kPersist.Left = rx; _lbl16kPersist.Width = Math.Max(120, halfW - 4); _lbl16kPersist.Height = persistH; }
-                if (_tglOc16k != null) _tglOc16k.Left = leftW - 60;
+                if (_lblFsRightTitle != null) { _lblFsRightTitle.Location = new Point(rx, 46); _lblFsRightTitle.Width = Math.Max(100, halfW - 52); }
+                if (_lbl16kPersist != null) { _lbl16kPersist.Location = new Point(rx, descTop); _lbl16kPersist.Size = new Size(descW, persistH); }
+                if (_tglOc16k != null) _tglOc16k.Location = new Point(leftW - 60, 44);
                 if (_cardFrameSync.Visible) leftY = _cardFrameSync.Bottom + 14;
             }
 
@@ -137,7 +203,7 @@ namespace ViperConfig4
                 _cardPresetHub.Top = leftY;
                 _cardPresetHub.Width = leftW;
                 int pCardW = Math.Max(200, (leftW - 32 - 12) / 2);
-                int pCardH = scale >= 1.25f ? 80 : 74;
+                int pCardH = Math.Max(78, (int)Math.Ceiling(76f * scale));
                 _cardPresetHub.Height = 50 + 2 * pCardH + 24;
                 for (int i = 0; i < 4; i++)
                 {
@@ -156,26 +222,80 @@ namespace ViperConfig4
                 _cardDpi.Left = rightX;
                 _cardDpi.Top = rightY;
                 _cardDpi.Width = rightW;
-                if (_btnAddStage != null) _btnAddStage.Left = rightW - 166;
-                if (_btnDelStage != null) _btnDelStage.Left = rightW - 88;
+
+                int btnH = Math.Max(26, (_btnAddStage != null ? MeasureTextSize(_btnAddStage.Text, _btnAddStage.Font).Height + 10 : 26));
+                int delW = (_btnDelStage != null) ? Math.Max(72, MeasureTextSize(_btnDelStage.Text, _btnDelStage.Font).Width + 18) : 72;
+                int addW = (_btnAddStage != null) ? Math.Max(72, MeasureTextSize(_btnAddStage.Text, _btnAddStage.Font).Width + 18) : 72;
+                int chkTop = 48;
+                if (_chkSplitXY != null) _chkSplitXY.Location = new Point(16, chkTop);
+                if (_chkDpiStep1 != null && _chkSplitXY != null)
+                    _chkDpiStep1.Location = new Point(_chkSplitXY.Right + 12, chkTop);
+
+                int btnTop = 45;
+                int addLeft = rightW - 16 - delW - 8 - addW;
+                int chkRight = (_chkDpiStep1 != null) ? _chkDpiStep1.Right : 180;
+                if (addLeft < chkRight + 8)
+                {
+                    // 极端窄宽下把增删按钮自然排到复选框下方，杜绝互相重叠
+                    btnTop = chkTop + Math.Max(22, (_chkSplitXY != null ? _chkSplitXY.Height : 20)) + 6;
+                }
+                if (_btnDelStage != null) { _btnDelStage.Size = new Size(delW, btnH); _btnDelStage.Location = new Point(rightW - 16 - delW, btnTop); }
+                if (_btnAddStage != null) { _btnAddStage.Size = new Size(addW, btnH); _btnAddStage.Location = new Point(rightW - 16 - delW - 8 - addW, btnTop); }
+
+                int rowsTop = Math.Max(80, Math.Max(_btnDelStage != null ? _btnDelStage.Bottom : 72, _chkSplitXY != null ? _chkSplitXY.Bottom : 72) + 8);
                 int rowW = rightW - 28;
-                int radW = Math.Max(66, (int)(68 * Math.Min(1.25f, scale)));
-                int lblW = Math.Max(22, (int)(22 * Math.Min(1.25f, scale)));
-                int numW = Math.Max(78, Math.Min(132, (rowW - radW - lblW * 2 - 42) / 2));
+                int sampleNumH = (_dpiX[0] != null) ? _dpiX[0].Height : 24;
+                int sampleRadH = (_dpiRadios[0] != null) ? _dpiRadios[0].Height : 22;
+                int rowH = Math.Max(32, Math.Max(sampleNumH, sampleRadH) + 8);
+                int rowStep = rowH + 4;
+                int radW = (_dpiRadios[0] != null) ? (MeasureTextSize(L("档位5", "S5"), _dpiRadios[0].Font).Width + 28) : 68;
+                int lblW = (_dpiLblX[0] != null) ? (MeasureTextSize("X:", _dpiLblX[0].Font).Width + 4) : 22;
+                int numW = Math.Max(82, Math.Min(138, (rowW - radW - lblW * 2 - 42) / 2));
                 int xLx = 10 + radW + 6;
                 int xNx = xLx + lblW + 2;
                 int xLy = xNx + numW + 12;
                 int xNy = xLy + lblW + 2;
+                if (xNy + numW > rowW - 8)
+                {
+                    numW = Math.Max(74, (rowW - 8 - xLx - lblW * 2 - 16) / 2);
+                    xNx = xLx + lblW + 2;
+                    xLy = xNx + numW + 10;
+                    xNy = xLy + lblW + 2;
+                }
                 for (int i = 0; i < 5; i++)
                 {
                     if (_dpiRows[i] == null) continue;
-                    _dpiRows[i].Width = rowW;
-                    if (_dpiRadios[i] != null) _dpiRadios[i].Width = radW;
-                    if (_dpiLblX[i] != null) _dpiLblX[i].Left = xLx;
-                    if (_dpiX[i] != null) { _dpiX[i].Left = xNx; _dpiX[i].Width = numW; }
-                    if (_dpiLblY[i] != null) _dpiLblY[i].Left = xLy;
-                    if (_dpiY[i] != null) { _dpiY[i].Left = xNy; _dpiY[i].Width = numW; }
+                    _dpiRows[i].Location = new Point(14, rowsTop + i * rowStep);
+                    _dpiRows[i].Size = new Size(rowW, rowH);
+                    if (_dpiRadios[i] != null)
+                    {
+                        _dpiRadios[i].Width = radW;
+                        _dpiRadios[i].Top = Math.Max(2, (rowH - _dpiRadios[i].Height) / 2);
+                    }
+                    if (_dpiLblX[i] != null)
+                    {
+                        _dpiLblX[i].Left = xLx;
+                        _dpiLblX[i].Top = Math.Max(2, (rowH - _dpiLblX[i].Height) / 2);
+                    }
+                    if (_dpiX[i] != null)
+                    {
+                        _dpiX[i].Left = xNx;
+                        _dpiX[i].Width = numW;
+                        _dpiX[i].Top = Math.Max(2, (rowH - _dpiX[i].Height) / 2);
+                    }
+                    if (_dpiLblY[i] != null)
+                    {
+                        _dpiLblY[i].Left = xLy;
+                        _dpiLblY[i].Top = Math.Max(2, (rowH - _dpiLblY[i].Height) / 2);
+                    }
+                    if (_dpiY[i] != null)
+                    {
+                        _dpiY[i].Left = xNy;
+                        _dpiY[i].Width = numW;
+                        _dpiY[i].Top = Math.Max(2, (rowH - _dpiY[i].Height) / 2);
+                    }
                 }
+                _cardDpi.Height = rowsTop + 5 * rowStep + 10;
                 rightY = _cardDpi.Bottom + 14;
             }
 
@@ -184,18 +304,40 @@ namespace ViperConfig4
                 _cardLod.Left = rightX;
                 _cardLod.Top = rightY;
                 _cardLod.Width = rightW;
-                int titleW = Math.Max(64, (int)(68 * Math.Min(1.25f, scale)));
-                int valW = Math.Max(128, (int)(134 * Math.Min(1.3f, scale)));
-                int sldX = 16 + titleW + 4;
-                int valLeft = rightW - valW - 14;
-                int sldW = Math.Max(100, valLeft - sldX - 8);
-                if (_lblLodLiftTitle != null) _lblLodLiftTitle.Width = titleW;
-                if (_lblLodLandTitle != null) _lblLodLandTitle.Width = titleW;
-                if (_sldLodLift != null) { _sldLodLift.Left = sldX; _sldLodLift.Width = sldW; }
-                if (_sldLodLand != null) { _sldLodLand.Left = sldX; _sldLodLand.Width = sldW; }
-                if (_lblLodLiftVal != null) { _lblLodLiftVal.Left = valLeft; _lblLodLiftVal.Width = valW; }
-                if (_lblLodLandVal != null) { _lblLodLandVal.Left = valLeft; _lblLodLandVal.Width = valW; }
-                if (_cmbLodPreset != null) _cmbLodPreset.Width = Math.Min(320, Math.Max(220, rightW - 32));
+
+                if (_radLodSym != null) _radLodSym.Location = new Point(16, 48);
+                if (_radLodAsym != null && _radLodSym != null)
+                    _radLodAsym.Location = new Point(_radLodSym.Right + 16, 48);
+
+                int titleW1 = (_lblLodLiftTitle != null) ? MeasureTextSize(_lblLodLiftTitle.Text, _lblLodLiftTitle.Font).Width : 64;
+                int titleW2 = (_lblLodLandTitle != null) ? MeasureTextSize(_lblLodLandTitle.Text, _lblLodLandTitle.Font).Width : 64;
+                int titleW = Math.Max(64, Math.Max(titleW1, titleW2) + 8);
+
+                // 按最宽数值文本实测像素宽（彻底杜绝 125%/150% DPI 下「≈1.7mm / ≈3.0mm」被截断）
+                Font lodValFont = (_lblLodLiftVal != null) ? _lblLodLiftVal.Font : Font;
+                Size valSampleSz = MeasureTextSize(L("26 级 (≈3.0mm)", "Lv.26 (~3.0mm)"), lodValFont);
+                int valW = Math.Max(128, valSampleSz.Width + 12);
+                int valH = Math.Max(22, valSampleSz.Height + 4);
+                int titleH = (_lblLodLiftTitle != null) ? Math.Max(20, MeasureTextSize(_lblLodLiftTitle.Text, _lblLodLiftTitle.Font).Height + 4) : 20;
+
+                int sldX = 16 + titleW + 6;
+                int valLeft = rightW - 16 - valW;
+                int sldW = Math.Max(80, valLeft - sldX - 8);
+
+                int radBottom = (_radLodSym != null) ? _radLodSym.Bottom : 70;
+                int lodRowH = Math.Max(32, Math.Max(valH, titleH) + 8);
+                int row1Y = Math.Max(78, radBottom + 8);
+                int row2Y = row1Y + lodRowH + 4;
+
+                if (_lblLodLiftTitle != null) { _lblLodLiftTitle.Location = new Point(16, row1Y + Math.Max(0, (lodRowH - titleH) / 2)); _lblLodLiftTitle.Size = new Size(titleW, titleH); }
+                if (_lblLodLandTitle != null) { _lblLodLandTitle.Location = new Point(16, row2Y + Math.Max(0, (lodRowH - titleH) / 2)); _lblLodLandTitle.Size = new Size(titleW, titleH); }
+                if (_sldLodLift != null) { _sldLodLift.Location = new Point(sldX, row1Y + Math.Max(0, (lodRowH - 30) / 2)); _sldLodLift.Size = new Size(sldW, 30); }
+                if (_sldLodLand != null) { _sldLodLand.Location = new Point(sldX, row2Y + Math.Max(0, (lodRowH - 30) / 2)); _sldLodLand.Size = new Size(sldW, 30); }
+                if (_lblLodLiftVal != null) { _lblLodLiftVal.Location = new Point(valLeft, row1Y + Math.Max(0, (lodRowH - valH) / 2)); _lblLodLiftVal.Size = new Size(valW, valH); }
+                if (_lblLodLandVal != null) { _lblLodLandVal.Location = new Point(valLeft, row2Y + Math.Max(0, (lodRowH - valH) / 2)); _lblLodLandVal.Size = new Size(valW, valH); }
+                if (_cmbLodPreset != null) { _cmbLodPreset.Top = row1Y + 2; _cmbLodPreset.Width = Math.Min(340, Math.Max(220, rightW - 32)); }
+
+                _cardLod.Height = row2Y + lodRowH + 10;
                 rightY = _cardLod.Bottom + 14;
             }
 
@@ -204,6 +346,23 @@ namespace ViperConfig4
                 _cardPwr.Left = rightX;
                 _cardPwr.Top = rightY;
                 _cardPwr.Width = rightW;
+                int numH = (_numSleep != null) ? _numSleep.Height : 24;
+                int pwrRowY = 48;
+                int pwrNumW = Math.Max(82, Math.Min(104, (int)Math.Round(96f * Math.Min(1.2f, scale))));
+                if (_lblSleepTitle != null && _numSleep != null)
+                {
+                    _lblSleepTitle.Location = new Point(16, pwrRowY + Math.Max(0, (numH - _lblSleepTitle.Height) / 2));
+                    _numSleep.Location = new Point(_lblSleepTitle.Right + 8, pwrRowY);
+                    _numSleep.Width = pwrNumW;
+                }
+                if (_lblLowBatTitle != null && _numLowBat != null && _numSleep != null)
+                {
+                    int lbX = _numSleep.Right + 22;
+                    _lblLowBatTitle.Location = new Point(lbX, pwrRowY + Math.Max(0, (numH - _lblLowBatTitle.Height) / 2));
+                    _numLowBat.Location = new Point(_lblLowBatTitle.Right + 8, pwrRowY);
+                    _numLowBat.Width = Math.Min(pwrNumW, Math.Max(68, rightW - 16 - _numLowBat.Left));
+                }
+                _cardPwr.Height = Math.Max(84, pwrRowY + numH + 16);
                 rightY = _cardPwr.Bottom + 14;
             }
 
@@ -212,9 +371,15 @@ namespace ViperConfig4
                 _cardWinEpp.Left = rightX;
                 _cardWinEpp.Top = rightY;
                 _cardWinEpp.Width = rightW;
-                if (_tglWinEppPerf != null) _tglWinEppPerf.Left = rightW - 60;
-                if (_btnForceOffEppPerf != null) _btnForceOffEppPerf.Left = rightW - 154;
-                if (_lblWinEppPerf != null) _lblWinEppPerf.Width = Math.Max(140, rightW - 176);
+                int forceW = (_btnForceOffEppPerf != null) ? Math.Max(86, MeasureTextSize(_btnForceOffEppPerf.Text, _btnForceOffEppPerf.Font).Width + 18) : 86;
+                int forceH = (_btnForceOffEppPerf != null) ? Math.Max(28, MeasureTextSize(_btnForceOffEppPerf.Text, _btnForceOffEppPerf.Font).Height + 10) : 28;
+                if (_tglWinEppPerf != null) _tglWinEppPerf.Location = new Point(rightW - 60, 51);
+                if (_btnForceOffEppPerf != null) { _btnForceOffEppPerf.Size = new Size(forceW, forceH); _btnForceOffEppPerf.Location = new Point(rightW - 68 - forceW, 48); }
+                int eppTextRight = (_btnForceOffEppPerf != null && _btnForceOffEppPerf.Visible) ? (_btnForceOffEppPerf.Left - 8) : (rightW - 68);
+                int eppTextW = Math.Max(140, eppTextRight - 16);
+                int eppTextH = Math.Max(32, (int)Math.Ceiling(32f * scale));
+                if (_lblWinEppPerf != null) _lblWinEppPerf.Size = new Size(eppTextW, eppTextH);
+                _cardWinEpp.Height = Math.Max(88, 48 + Math.Max(eppTextH, forceH) + 12);
             }
 
             // --- Page 1: 传感器精调（预设刻度滑轨全宽拉伸） ---
@@ -448,14 +613,15 @@ namespace ViperConfig4
             _cardFreqHub.Controls.Add(_lblFpsCompare);
 
             // 第 1 行：USB 轮询率（7 档 125Hz - 8KHz）
-            _cardFreqHub.Controls.Add(new Label
+            _lblUsbRateTitle = new Label
             {
                 Text = L("USB 回报率", "USB Polling"),
                 Location = new Point(16, 54),
                 Size = new Size(80, 20),
                 ForeColor = UiTheme.Muted,
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold)
-            });
+            };
+            _cardFreqHub.Controls.Add(_lblUsbRateTitle);
             int rLeft = 100, rGap = 5;
             int rNormW = (LEFT_COL_W - rLeft - 16 - rGap * 6) / 7;
             for (int i = 0; i < _rateVals.Length; i++)
@@ -498,14 +664,15 @@ namespace ViperConfig4
                 Size = new Size(LEFT_COL_W, 60),
                 BackColor = Color.Transparent
             };
-            _pnlExpertFpsBlock.Controls.Add(new Label
+            _lblSensorFpsTitle = new Label
             {
                 Text = L("传感器 FPS", "Sensor FPS"),
                 Location = new Point(16, 10),
                 Size = new Size(80, 20),
                 ForeColor = UiTheme.Muted,
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold)
-            });
+            };
+            _pnlExpertFpsBlock.Controls.Add(_lblSensorFpsTitle);
             string[] fpsTitles = {
                 "",
                 "2K · 500µs",
@@ -561,14 +728,16 @@ namespace ViperConfig4
             _cardFrameSync.Controls.Add(_lblSensorMode);
 
             int halfW = (LEFT_COL_W - 44) / 2;
-            _cardFrameSync.Controls.Add(new Label
+            _lblFsLeftTitle = new Label
             {
                 Text = L("硬件帧同步 (Frame Sync)", "Frame Sync"),
                 Location = new Point(16, 46),
-                AutoSize = true,
+                Size = new Size(halfW - 52, 22),
+                AutoEllipsis = true,
                 ForeColor = UiTheme.Text,
                 Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
-            });
+            };
+            _cardFrameSync.Controls.Add(_lblFsLeftTitle);
             _lblFsPersist = new Label
             {
                 Text = "",
@@ -588,7 +757,8 @@ namespace ViperConfig4
             {
                 Text = L("16K 高频扫描 (OC 16K)", "16K High-Freq"),
                 Location = new Point(rx, 46),
-                AutoSize = true,
+                Size = new Size(halfW - 52, 22),
+                AutoEllipsis = true,
                 ForeColor = UiTheme.Text,
                 Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
             };
@@ -768,11 +938,11 @@ namespace ViperConfig4
                 CardSubtitle = L("板载省电策略", "Onboard")
             };
             _cardPwr = cPwr;
-            cPwr.Controls.Add(new Label { Text = L("休眠(秒):", "Sleep(s):"), Location = new Point(16, 51), AutoSize = true, ForeColor = UiTheme.Muted });
+            _lblSleepTitle = new Label { Text = L("休眠(秒):", "Sleep(s):"), Location = new Point(16, 51), AutoSize = true, ForeColor = UiTheme.Muted };
             _numSleep = MakeNum(0, 65535, 300, 60, new Point(84, 48), 96);
-            cPwr.Controls.Add(new Label { Text = L("低电(%):", "LowBat(%):"), Location = new Point(214, 51), AutoSize = true, ForeColor = UiTheme.Muted });
+            _lblLowBatTitle = new Label { Text = L("低电(%):", "LowBat(%):"), Location = new Point(214, 51), AutoSize = true, ForeColor = UiTheme.Muted };
             _numLowBat = MakeNum(5, 100, 30, 5, new Point(292, 48), 96);
-            cPwr.Controls.AddRange(new Control[] { _numSleep, _numLowBat });
+            cPwr.Controls.AddRange(new Control[] { _lblSleepTitle, _numSleep, _lblLowBatTitle, _numLowBat });
             p.Controls.Add(cPwr);
 
             // --- 右栏 Card 7：Windows 系统「提高指针精确度（鼠标加速）」强关警示 ---

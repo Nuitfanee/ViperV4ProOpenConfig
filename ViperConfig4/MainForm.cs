@@ -64,7 +64,7 @@ namespace ViperConfig4
         UiPrefs _prefs = new UiPrefs();
         Image _rawWallpaper;
         PageCanvasPanel _contentHost;
-        Panel _titleBar, _heroBar, _dockBar, _botBar;
+        Panel _titleBar, _heroBar, _dockBar, _botBar, _applyWrap;
         WindowCaptionButton _btnWinMin, _btnWinMax, _btnWinClose;
         System.Windows.Forms.Timer _resizeDebounceTimer;
 
@@ -300,7 +300,7 @@ namespace ViperConfig4
             _lblDeviceTitle = new Label
             {
                 Text = "Razer Viper V4 Pro",
-                Font = new Font("Segoe UI", 12.0f, FontStyle.Bold),
+                Font = new Font("Segoe UI", 11.2f, FontStyle.Bold),
                 ForeColor = UiTheme.Text,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -310,16 +310,21 @@ namespace ViperConfig4
             _cmbDevices = new DarkComboBox { Location = new Point(190, 13), Width = 232, DropDownWidth = 340 };
             _cmbDevices.SelectedIndexChanged += (s, e) => {
                 if (_cmbDevices.SelectedItem != null)
-                    _tips.SetToolTip(_cmbDevices, _cmbDevices.SelectedItem.ToString());
+                {
+                    var de = _cmbDevices.SelectedItem as DeviceEntry;
+                    string tip = (de != null && !string.IsNullOrEmpty(de.InstanceId))
+                        ? (de.DisplayName + " · " + de.InstanceId)
+                        : _cmbDevices.SelectedItem.ToString();
+                    _tips.SetToolTip(_cmbDevices, tip);
+                }
+                RelayoutHeroBar();
                 if (!_loadingUi && !_previewMode) ConnectSelectedDevice();
             };
 
-            // 第 1 行左侧仅放 FW 与电量徽章，全部由 RelayoutHeroBar 动态定位避免挤压重叠
-            _lblFwBadge   = MakeBadge("FW -",   new Point(430, 14), UiTheme.Card2, UiTheme.Text);
-            _lblBatBadge  = MakeBadge("BAT -",  new Point(512, 14), UiTheme.Card2, UiTheme.Accent);
-
-            // 第 2 行左侧放 HOOK 徽章 + 全行自适应实时核心 KPI 读数条（窄窗隐藏右侧提示释放整行宽度）
-            _lblHookBadge = MakeBadge("HOOK -", new Point(16, 48), UiTheme.Card2, UiTheme.Muted);
+            // 顶部固件、电量与 HOOK 徽章（统一由 SizeBadge 精确测宽并由 RelayoutHeroBar 排布，绝不截断/遗漏）
+            _lblFwBadge   = MakeBadge("固件 -",  new Point(430, 14), UiTheme.Card2, UiTheme.Text);
+            _lblBatBadge  = MakeBadge("电量 -",  new Point(512, 14), UiTheme.Card2, UiTheme.Accent);
+            _lblHookBadge = MakeBadge("HOOK -",  new Point(16, 48),  UiTheme.Card2, UiTheme.Muted);
             _lblHeroKpi = new Label
             {
                 Location = new Point(160, 50),
@@ -327,6 +332,7 @@ namespace ViperConfig4
                 BackColor = Color.Transparent,
                 ForeColor = UiTheme.Muted,
                 AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
                 Font = new Font("Microsoft YaHei UI", 8.5f),
                 Text = "DPI - · 回报率 - · 传感器 - · LOD -"
             };
@@ -358,11 +364,11 @@ namespace ViperConfig4
             _lblSafeHint = new Label
             {
                 Location = new Point(620, 51),
-                Size = new Size(340, 18),
+                Size = new Size(340, 22),
                 TextAlign = ContentAlignment.MiddleRight,
                 ForeColor = UiTheme.Dim,
                 BackColor = Color.Transparent,
-                Font = new Font("Microsoft YaHei UI", 7.8f),
+                Font = new Font("Microsoft YaHei UI", 8.3f),
                 Text = L("零驻留极速架构 · 滚轮防误触 · 写入读回校验", "Zero-resident · Wheel-guard · Readback verified")
             };
 
@@ -405,6 +411,7 @@ namespace ViperConfig4
                     e.Graphics.DrawLine(p, 0, 0, botBar.Width, 0);
             };
             var applyWrap = new Panel { Dock = DockStyle.Right, Width = 382, BackColor = Color.Transparent };
+            _applyWrap = applyWrap;
             _btnUndo = MakeMiniBtn("↩ 撤销", new Point(6, 9), 84);
             _btnUndo.Height = 34; _btnUndo.Enabled = false;
             _btnUndo.Click += (s, e) => PerformUndo();
@@ -588,11 +595,12 @@ namespace ViperConfig4
             string lodTxt = (_radLodAsym != null && _radLodAsym.Checked) ? string.Format("{0}/{1}", lift, land) : L("对称", "Sym");
 
             string kpiText = string.Format(
-                L("DPI: {0} · 回报率: {1} · 传感器: {2} · LOD: {3} · FW v{4}",
+                L("DPI: {0} · 回报率: {1} · 传感器: {2} · LOD: {3} · 固件 v{4}",
                   "DPI: {0} · Poll: {1} · Sensor: {2} · LOD: {3} · FW v{4}"),
                 curDpi, rateTxt, fpsTxt, lodTxt, string.IsNullOrEmpty(_snap.FirmwareVersion) ? "-" : _snap.FirmwareVersion);
             _lblHeroKpi.Text = kpiText;
             _tips.SetToolTip(_lblHeroKpi, kpiText);
+            RelayoutHeroBar();
         }
 
         static string DescribeDeadzone(int v, bool zh)
@@ -897,6 +905,8 @@ namespace ViperConfig4
             _btnImport.Text  = _zh ? "导入" : "Load";
             _btnExport.Text  = _zh ? "导出" : "Save";
             _btnLang.Text    = _zh ? "EN" : "中";
+            if (_lblSafeHint != null)
+                _lblSafeHint.Text = L("零驻留极速架构 · 滚轮防误触 · 写入读回校验", "Zero-resident · Wheel-guard · Readback verified");
             MarkDirty(_hasUnsavedChanges);
             if (_btnSponsor != null)
             {
@@ -939,94 +949,280 @@ namespace ViperConfig4
             finally { ResumeLayout(true); }
         }
 
+        Size MeasureTextSize(string text, Font font)
+        {
+            if (string.IsNullOrEmpty(text) || font == null) return new Size(0, 16);
+            return TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue),
+                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        }
+
+        void SizeBadge(Label lbl)
+        {
+            if (lbl == null) return;
+            Size sz = MeasureTextSize(lbl.Text, lbl.Font);
+            int w = sz.Width + lbl.Padding.Horizontal + 10;
+            int h = Math.Max(24, sz.Height + lbl.Padding.Vertical + 2);
+            lbl.Size = new Size(w, h);
+        }
+
         void RelayoutHeroBar()
         {
             if (_heroBar == null || IsDisposed) return;
             int heroW = _heroBar.ClientSize.Width;
             if (heroW < 400) return;
 
-            bool compact = heroW < (int)(1020 * Math.Min(1.25f, _dpiScale));
+            float scale = _dpiScale > 0.5f ? _dpiScale : 1.0f;
+            int topPad = 10;
+            int rowGap = 8;
+
+            // 先按当前 DPI 精确测量徽章与第 1 行按钮高度
+            SizeBadge(_lblFwBadge);
+            SizeBadge(_lblBatBadge);
+            SizeBadge(_lblHookBadge);
+
+            int btnTextH = (_btnRefresh != null) ? MeasureTextSize(_btnRefresh.Text, _btnRefresh.Font).Height : 16;
+            int row1H = Math.Max(30, btnTextH + 12);
+            if (_cmbDevices != null && _cmbDevices.Height > row1H) row1H = _cmbDevices.Height;
+            int badgeH = Math.Max(24, Math.Max(_lblFwBadge != null ? _lblFwBadge.Height : 24,
+                Math.Max(_lblBatBadge != null ? _lblBatBadge.Height : 24, _lblHookBadge != null ? _lblHookBadge.Height : 24)));
+            int kpiH = (_lblHeroKpi != null) ? Math.Max(22, MeasureTextSize("DPI: 1600 固件 v1.09.00", _lblHeroKpi.Font).Height + 4) : 22;
+            int row2H = Math.Max(badgeH, kpiH);
+
+            // 1. 第 1 行右侧工具组：全部按文字实测宽度排布，杜绝 125%/150% 缩放挤压按钮文字
             int rightEdge = heroW - 14;
+            int catSize = (heroW < (int)(1040 * scale)) ? Math.Min(40, row1H + 4) : Math.Min(48, row1H + 12);
             if (_pbCat != null)
             {
-                _pbCat.Left = rightEdge - _pbCat.Width;
-                _pbCat.Top = 16;
-                rightEdge = _pbCat.Left - 10;
+                _pbCat.Size = new Size(catSize, catSize);
+                _pbCat.Left = rightEdge - catSize;
+                _pbCat.Top = topPad + Math.Max(0, (row1H - catSize) / 2);
+                rightEdge = _pbCat.Left - 8;
             }
 
-            // 第 1 行右侧工具按钮从右往左排布，确保永不重叠
             int btnGap = 4;
             int curR = rightEdge;
-            if (_btnLang != null) { _btnLang.Width = 36; _btnLang.Left = curR - _btnLang.Width; curR = _btnLang.Left - btnGap; }
-            if (_btnExport != null) { _btnExport.Width = compact ? 42 : 46; _btnExport.Left = curR - _btnExport.Width; curR = _btnExport.Left - btnGap; }
-            if (_btnImport != null) { _btnImport.Width = compact ? 42 : 46; _btnImport.Left = curR - _btnImport.Width; curR = _btnImport.Left - btnGap; }
-            if (_btnRefresh != null) { _btnRefresh.Width = compact ? 42 : 46; _btnRefresh.Left = curR - _btnRefresh.Width; curR = _btnRefresh.Left - 6; }
+            if (_btnLang != null)
+            {
+                int w = Math.Max(36, MeasureTextSize(_btnLang.Text, _btnLang.Font).Width + 16);
+                _btnLang.Size = new Size(w, row1H);
+                _btnLang.Location = new Point(curR - w, topPad);
+                curR = _btnLang.Left - btnGap;
+            }
+            if (_btnExport != null)
+            {
+                int w = Math.Max(44, MeasureTextSize(_btnExport.Text, _btnExport.Font).Width + 16);
+                _btnExport.Size = new Size(w, row1H);
+                _btnExport.Location = new Point(curR - w, topPad);
+                curR = _btnExport.Left - btnGap;
+            }
+            if (_btnImport != null)
+            {
+                int w = Math.Max(44, MeasureTextSize(_btnImport.Text, _btnImport.Font).Width + 16);
+                _btnImport.Size = new Size(w, row1H);
+                _btnImport.Location = new Point(curR - w, topPad);
+                curR = _btnImport.Left - btnGap;
+            }
+            if (_btnRefresh != null)
+            {
+                int w = Math.Max(44, MeasureTextSize(_btnRefresh.Text, _btnRefresh.Font).Width + 16);
+                _btnRefresh.Size = new Size(w, row1H);
+                _btnRefresh.Location = new Point(curR - w, topPad);
+                curR = _btnRefresh.Left - 6;
+            }
             if (_modeSwitch != null)
             {
-                _modeSwitch.Width = compact ? 132 : 148;
-                _modeSwitch.Left = curR - _modeSwitch.Width;
+                bool tightSwitch = heroW < (int)(1040 * scale);
+                _modeSwitch.LeftText = _zh ? (tightSwitch ? "简洁" : "新手简洁") : "Simple";
+                _modeSwitch.RightText = _zh ? (tightSwitch ? "专家" : "极客专家") : "Expert";
+                int swW;
+                using (var sf = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold))
+                {
+                    int lw = MeasureTextSize(_modeSwitch.LeftText, sf).Width;
+                    int rw = MeasureTextSize(_modeSwitch.RightText, sf).Width;
+                    swW = Math.Max(tightSwitch ? 96 : 136, Math.Max(lw, rw) * 2 + 28);
+                }
+                _modeSwitch.Size = new Size(swW, row1H);
+                _modeSwitch.Location = new Point(curR - swW, topPad);
+                _modeSwitch.Invalidate();
                 curR = _modeSwitch.Left - 10;
             }
 
-            // 第 1 行左侧：设备标题 + 下拉框 + FW / BAT 徽章动态分配剩余宽度
+            // 2. 第 1 行左侧：设备标题 + 设备下拉框 +（空间充裕时放 FW/电量胶囊；不足时折到第 2 行永不隐藏/截断）
+            string curDevText = (_cmbDevices != null && _cmbDevices.SelectedItem != null)
+                ? _cmbDevices.SelectedItem.ToString()
+                : "HyperSpeed 无线 (00E6)";
+            int cmbNeedW = (_cmbDevices != null) ? (MeasureTextSize(curDevText, _cmbDevices.Font).Width + 40) : 200;
+            if (_cmbDevices != null)
+            {
+                int maxItemW = cmbNeedW;
+                for (int i = 0; i < _cmbDevices.Items.Count; i++)
+                {
+                    int iw = MeasureTextSize(_cmbDevices.Items[i].ToString(), _cmbDevices.Font).Width + 40;
+                    if (iw > maxItemW) maxItemW = iw;
+                }
+                _cmbDevices.DropDownWidth = Math.Max(260, maxItemW);
+            }
+
             int x = 16;
+            bool compactTitle = heroW < (int)(1120 * scale);
             if (_lblDeviceTitle != null)
             {
-                _lblDeviceTitle.Text = compact ? "Viper V4 Pro" : "Razer Viper V4 Pro";
-                _lblDeviceTitle.Left = x;
-                x = _lblDeviceTitle.Right + 8;
+                string fullTitle = compactTitle ? "Viper V4 Pro" : "Razer Viper V4 Pro";
+                int titleNeedW = MeasureTextSize(fullTitle, _lblDeviceTitle.Font).Width + 8;
+                // 若标题加上完整设备名会挤占下拉框导致截断，则隐藏此处重复标题（顶部标题栏已有型号），确保设备名完整显示
+                bool showTitle = (curR - x - titleNeedW - 8) >= cmbNeedW;
+                _lblDeviceTitle.Visible = showTitle;
+                if (showTitle)
+                {
+                    _lblDeviceTitle.Text = fullTitle;
+                    _lblDeviceTitle.Left = x;
+                    _lblDeviceTitle.Top = topPad + Math.Max(0, (row1H - _lblDeviceTitle.Height) / 2);
+                    x = _lblDeviceTitle.Right + 8;
+                }
             }
 
             int fwW = (_lblFwBadge != null) ? _lblFwBadge.Width : 0;
             int batW = (_lblBatBadge != null) ? _lblBatBadge.Width : 0;
-            int badgesNeed = (fwW > 0 ? fwW + 6 : 0) + (batW > 0 ? batW + 6 : 0);
-            int availForCmb = curR - x - badgesNeed;
-            bool badgesOnRow1 = availForCmb >= 165;
+            int badgesRow1Need = (fwW > 0 ? fwW + 6 : 0) + (batW > 0 ? batW + 6 : 0);
+            int leftAvail = Math.Max(140, curR - x);
+            bool badgesOnRow1 = (leftAvail - badgesRow1Need) >= cmbNeedW;
+
             if (_cmbDevices != null)
             {
-                int cmbW = badgesOnRow1 ? Math.Max(165, Math.Min(260, availForCmb)) : Math.Max(150, curR - x);
+                int cmbW = badgesOnRow1
+                    ? Math.Max(cmbNeedW, Math.Min(280, leftAvail - badgesRow1Need))
+                    : Math.Min(leftAvail, Math.Max(cmbNeedW, Math.Min(320, leftAvail)));
                 _cmbDevices.Left = x;
-                _cmbDevices.Width = cmbW;
-                x = _cmbDevices.Right + 6;
-            }
-            if (_lblFwBadge != null)
-            {
-                _lblFwBadge.Visible = badgesOnRow1;
-                if (badgesOnRow1) { _lblFwBadge.Left = x; _lblFwBadge.Top = 14; x = _lblFwBadge.Right + 6; }
-            }
-            if (_lblBatBadge != null)
-            {
-                _lblBatBadge.Visible = badgesOnRow1;
-                if (badgesOnRow1) { _lblBatBadge.Left = x; _lblBatBadge.Top = 14; }
+                _cmbDevices.Width = Math.Max(140, cmbW);
+                _cmbDevices.Top = topPad + Math.Max(0, (row1H - _cmbDevices.Height) / 2);
+                x = _cmbDevices.Right + 8;
             }
 
-            // 第 2 行：HOOK 徽章 + 全行宽 KPI（窄窗隐藏右侧提示，彻底解决状态行截断！）
-            bool showHint = heroW >= (int)(1140 * Math.Min(1.25f, _dpiScale));
-            if (_lblSafeHint != null)
+            if (badgesOnRow1)
             {
-                _lblSafeHint.Visible = showHint;
-                if (showHint) { _lblSafeHint.Left = rightEdge - _lblSafeHint.Width; }
+                if (_lblFwBadge != null)
+                {
+                    _lblFwBadge.Visible = true;
+                    _lblFwBadge.Location = new Point(x, topPad + Math.Max(0, (row1H - _lblFwBadge.Height) / 2));
+                    x = _lblFwBadge.Right + 6;
+                }
+                if (_lblBatBadge != null)
+                {
+                    _lblBatBadge.Visible = true;
+                    _lblBatBadge.Location = new Point(x, topPad + Math.Max(0, (row1H - _lblBatBadge.Height) / 2));
+                }
             }
-            int kpiRight = (showHint && _lblSafeHint != null) ? (_lblSafeHint.Left - 10) : rightEdge;
+
+            // 3. 第 2 行（与必要时的第 3 行）：固件/电量/HOOK 徽章始终完整展示，KPI 与右侧安全提示绝不互相挤压截断
+            int row2Top = topPad + row1H + rowGap;
+            int row2Right = (_pbCat != null && _pbCat.Bottom > row2Top + 2) ? (_pbCat.Left - 10) : (heroW - 14);
+            int x2 = 16;
+
+            if (!badgesOnRow1)
+            {
+                if (_lblFwBadge != null)
+                {
+                    _lblFwBadge.Visible = true;
+                    _lblFwBadge.Location = new Point(x2, row2Top + Math.Max(0, (row2H - _lblFwBadge.Height) / 2));
+                    x2 = _lblFwBadge.Right + 6;
+                }
+                if (_lblBatBadge != null)
+                {
+                    _lblBatBadge.Visible = true;
+                    _lblBatBadge.Location = new Point(x2, row2Top + Math.Max(0, (row2H - _lblBatBadge.Height) / 2));
+                    x2 = _lblBatBadge.Right + 6;
+                }
+            }
+
             if (_lblHookBadge != null)
             {
-                _lblHookBadge.Left = 16;
-                _lblHookBadge.Top = 48;
+                _lblHookBadge.Visible = true;
+                _lblHookBadge.Location = new Point(x2, row2Top + Math.Max(0, (row2H - _lblHookBadge.Height) / 2));
+                x2 = _lblHookBadge.Right + 10;
             }
-            if (_lblHeroKpi != null && _lblHookBadge != null)
+
+            int kpiNeedW = (_lblHeroKpi != null) ? (MeasureTextSize(_lblHeroKpi.Text, _lblHeroKpi.Font).Width + 8) : 200;
+            int hintNeedW = (_lblSafeHint != null) ? (MeasureTextSize(_lblSafeHint.Text, _lblSafeHint.Font).Width + 10) : 0;
+            int row2Remain = row2Right - x2;
+            bool kpiOnRow2 = row2Remain >= kpiNeedW;
+            bool wideEnoughForHint = heroW >= (int)(1100 * scale);
+
+            int heroTargetH = row2Top + row2H + 10;
+            if (kpiOnRow2)
             {
-                _lblHeroKpi.Left = _lblHookBadge.Right + 10;
-                _lblHeroKpi.Top = 50;
-                _lblHeroKpi.Width = Math.Max(160, kpiRight - _lblHeroKpi.Left);
+                // 宽窗且第 2 行剩余宽度充裕时才显示正常字号的 _lblSafeHint，窄窗/高缩放直接隐藏防挤压
+                bool showHint = wideEnoughForHint && (_lblSafeHint != null) && (row2Remain - kpiNeedW >= hintNeedW + 32);
+                if (_lblSafeHint != null)
+                {
+                    _lblSafeHint.Visible = showHint;
+                    if (showHint)
+                    {
+                        _lblSafeHint.Size = new Size(hintNeedW, row2H);
+                        _lblSafeHint.Location = new Point(row2Right - hintNeedW, row2Top);
+                    }
+                }
+                if (_lblHeroKpi != null)
+                {
+                    int kpiRight = showHint ? (_lblSafeHint.Left - 14) : row2Right;
+                    _lblHeroKpi.Location = new Point(x2, row2Top + Math.Max(0, (row2H - kpiH) / 2));
+                    _lblHeroKpi.Size = new Size(Math.Max(kpiNeedW, kpiRight - x2), kpiH);
+                }
+            }
+            else
+            {
+                // 窄窗或 125%/150% 高缩放：隐藏装饰性安全提示，将 KPI 自动放到第 3 行全宽，彻底消灭「固件 v…」截断
+                int row3Top = row2Top + row2H + 5;
+                int row3Right = heroW - 14;
+                int fullKpiAvail = row3Right - 16;
+                bool showHintOnRow2 = wideEnoughForHint && (_lblSafeHint != null) && (row2Remain >= hintNeedW + 32);
+                if (_lblSafeHint != null)
+                {
+                    _lblSafeHint.Visible = showHintOnRow2;
+                    if (showHintOnRow2)
+                    {
+                        _lblSafeHint.Size = new Size(hintNeedW, row2H);
+                        _lblSafeHint.Location = new Point(row2Right - hintNeedW, row2Top);
+                    }
+                }
+                if (_lblHeroKpi != null)
+                {
+                    _lblHeroKpi.Location = new Point(16, row3Top);
+                    _lblHeroKpi.Size = new Size(Math.Max(160, fullKpiAvail), kpiH);
+                }
+                heroTargetH = row3Top + kpiH + 9;
+            }
+
+            if (_heroBar.Height != heroTargetH)
+                _heroBar.Height = heroTargetH;
+
+            // 同步按 DPI 适配底栏 3 颗操作按钮宽度，防止 150% 缩放下文字被裁切
+            if (_applyWrap != null && _btnUndo != null && _btnRedo != null && _btnApply != null)
+            {
+                int uW = Math.Max(82, MeasureTextSize(_btnUndo.Text, _btnUndo.Font).Width + 20);
+                int rW = Math.Max(82, MeasureTextSize(_btnRedo.Text, _btnRedo.Font).Width + 20);
+                int aW = Math.Max(176, MeasureTextSize(_btnApply.Text, _btnApply.Font).Width + 26);
+                int bH = Math.Max(34, MeasureTextSize(_btnApply.Text, _btnApply.Font).Height + 12);
+                int barH = Math.Max(52, bH + 18);
+                if (_botBar != null && _botBar.Height != barH) _botBar.Height = barH;
+                int bTop = Math.Max(6, (barH - bH) / 2);
+                _btnUndo.Size = new Size(uW, bH);
+                _btnUndo.Location = new Point(6, bTop);
+                _btnRedo.Size = new Size(rW, bH);
+                _btnRedo.Location = new Point(_btnUndo.Right + 6, bTop);
+                _btnApply.Size = new Size(aW, bH);
+                _btnApply.Location = new Point(_btnRedo.Right + 8, bTop);
+                int wrapW = _btnApply.Right + 16;
+                if (_applyWrap.Width != wrapW) _applyWrap.Width = wrapW;
             }
         }
 
         void DoResponsiveRelayout()
         {
             if (_contentHost == null || IsDisposed) return;
+            RelayoutHeroBar();
             // 始终预留垂直滚动条宽度，保证所有页面内容宽度 <= 可视宽度，彻底杜绝水平滚动条和右侧白边
-            int sbW = SystemInformation.VerticalScrollBarWidth;
-            int availW = _contentHost.ClientSize.Width - _contentHost.Padding.Horizontal - sbW - 6;
+            int sbW = Math.Max(17, SystemInformation.VerticalScrollBarWidth);
+            int availW = _contentHost.ClientSize.Width - _contentHost.Padding.Horizontal - sbW - 8;
             int availH = _contentHost.ClientSize.Height - _contentHost.Padding.Vertical;
             if (availW > 300)
             {
@@ -1050,14 +1246,13 @@ namespace ViperConfig4
                     {
                         if (_pages[i] != null)
                         {
-                            _pages[i].HorizontalScroll.Maximum = 0;
-                            _pages[i].HorizontalScroll.Visible = false;
                             _pages[i].ResumeLayout(true);
+                            // 必须在 ResumeLayout(true) 之后再次关闭水平滚动条，避免 WinForms 自动复开
+                            _pages[i].HideHorizontalScrollBar();
                         }
                     }
                 }
             }
-            RelayoutHeroBar();
         }
 
         void LoadWallpaperFromPrefs()
@@ -1527,7 +1722,7 @@ namespace ViperConfig4
                 PersistSupported = true, PersistActive = true
             };
             _cmbDevices.Items.Clear();
-            _cmbDevices.Items.Add(L("无线接收器 00E6 · 离线预览 (Preview)", "Wireless 00E6 · Preview Mode"));
+            _cmbDevices.Items.Add(L("HyperSpeed 无线 (00E6) · 预览", "HyperSpeed Wireless (00E6) · Preview"));
             _cmbDevices.SelectedIndex = 0;
             BindSnapshotToUi();
             UpdateBadges();
@@ -1538,7 +1733,10 @@ namespace ViperConfig4
         void UpdateBadges()
         {
             bool hasDongle = !string.IsNullOrEmpty(_snap.DongleVersion) && _snap.DongleVersion != "-";
-            _lblFwBadge.Text = "FW " + _snap.FirmwareVersion;
+            bool hasFw = !string.IsNullOrEmpty(_snap.FirmwareVersion) && _snap.FirmwareVersion != "-";
+            _lblFwBadge.Text = hasFw
+                ? string.Format(L("固件 v{0}", "FW v{0}"), _snap.FirmwareVersion)
+                : L("固件 -", "FW -");
             if (_snap.HookActive)
             {
                 _lblHookBadge.Text = _snap.Sensor.PersistSupported
@@ -1553,7 +1751,20 @@ namespace ViperConfig4
                 _lblHookBadge.BackColor = UiTheme.Card2;
                 _lblHookBadge.ForeColor = UiTheme.Muted;
             }
-            _lblBatBadge.Text = _snap.BatteryPercent >= 0 ? string.Format("{0}%{1}", _snap.BatteryPercent, _snap.Charging == 1 ? " ⚡" : "") : "BAT -";
+            // 使用纯中文/ASCII 电量文案（避免 Segoe UI 渲染 ⚡ Emoji 时 GDI 测宽偏小切掉半个字）
+            if (_snap.BatteryPercent >= 0)
+            {
+                _lblBatBadge.Text = _snap.Charging == 1
+                    ? string.Format(L("电量 {0}% 充电中", "BAT {0}% CHG"), _snap.BatteryPercent)
+                    : string.Format(L("电量 {0}%", "BAT {0}%"), _snap.BatteryPercent);
+            }
+            else
+            {
+                _lblBatBadge.Text = L("电量 -", "BAT -");
+            }
+            SizeBadge(_lblFwBadge);
+            SizeBadge(_lblBatBadge);
+            SizeBadge(_lblHookBadge);
             RelayoutHeroBar();
 
             if (_lblFwCurBig != null)
@@ -2536,11 +2747,14 @@ namespace ViperConfig4
 
         Label MakeBadge(string txt, Point loc, Color bg, Color fg)
         {
-            return new Label
+            var lbl = new Label
             {
-                Text = txt, Location = loc, AutoSize = true, BackColor = bg, ForeColor = fg,
-                Padding = new Padding(8, 4, 8, 4), Font = new Font("Segoe UI", 8.2f, FontStyle.Bold)
+                Text = txt, Location = loc, AutoSize = false, UseMnemonic = false,
+                BackColor = bg, ForeColor = fg, TextAlign = ContentAlignment.MiddleCenter,
+                Padding = new Padding(8, 3, 8, 3), Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold)
             };
+            SizeBadge(lbl);
+            return lbl;
         }
 
         Button MakeMiniBtn(string txt, Point loc, int w)

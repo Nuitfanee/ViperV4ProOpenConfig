@@ -361,14 +361,13 @@ namespace ViperConfig4
                                 {
                                     string[] parts = path.Split('#');
                                     string inst = parts.Length > 2 ? parts[2] : path;
-                                    string shortInst = inst.Length > 10 ? inst.Substring(0, 10) : inst;
                                     string mode = attr.ProductID == 0x00E5 ? "USB 有线 (00E5)" : "HyperSpeed 无线 (00E6)";
                                     list.Add(new DeviceEntry
                                     {
                                         Pid = attr.ProductID,
                                         Path = path,
                                         InstanceId = inst,
-                                        DisplayName = string.Format("{0} [{1}]", mode, shortInst)
+                                        DisplayName = mode
                                     });
                                 }
                             }
@@ -379,6 +378,20 @@ namespace ViperConfig4
                 }
             }
             finally { SetupDiDestroyDeviceInfoList(info); }
+
+            // 仅当存在多台相同 PID 设备时追加短实例号，单设备保持简洁名称防止窄窗/高缩放下下拉框截断
+            for (int i = 0; i < list.Count; i++)
+            {
+                int samePid = 0;
+                for (int j = 0; j < list.Count; j++)
+                    if (list[j].Pid == list[i].Pid) samePid++;
+                if (samePid > 1 && !string.IsNullOrEmpty(list[i].InstanceId))
+                {
+                    string inst = list[i].InstanceId;
+                    string shortInst = inst.Length > 8 ? inst.Substring(0, 8) : inst;
+                    list[i].DisplayName = string.Format("{0} [{1}]", list[i].DisplayName, shortInst);
+                }
+            }
 
             // 优先将有线 00E5 排在前面
             list.Sort((a, b) => a.Pid.CompareTo(b.Pid));
