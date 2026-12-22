@@ -1105,7 +1105,7 @@ namespace ViperConfig4
                 Location = new Point(0, 0),
                 Size = new Size(CARD_W, 126),
                 CardTitle = L("当前设备实时固件版本", "Live Device Firmware Version"),
-                CardSubtitle = L("每次连接与刷新自动读取硬件真实版本 · 兼容 v1.09.00 无需重刷", "Auto-queried on connect · Compatible with v1.09.00")
+                CardSubtitle = L("每次连接与刷新自动读取硬件真实版本 · 驱动 v1.15.00 兼容固件 v1.09.00，无需重刷", "Auto-queried on connect · Driver v1.15.00 compatible with FW v1.09.00 (no reflash needed)")
             };
             _cardFwCur = cCur;
             _lblFwCurBig = new Label { Location = new Point(16, 48), Size = new Size(640, 30), Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = UiTheme.Accent, Text = L("鼠标固件: 等待检测...", "Mouse FW: Detecting...") };

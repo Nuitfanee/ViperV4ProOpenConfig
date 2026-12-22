@@ -28,7 +28,7 @@ namespace ViperConfig4
     /// </summary>
     public static class ErrorReporter
     {
-        public const string APP_VERSION = "v2.00.00";
+        public const string APP_VERSION = "v1.15.00";
         public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
         public const string QQ_GROUP = "572340722";
         const int MAX_RING_LINES = 200;

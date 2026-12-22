@@ -4,9 +4,9 @@
 
 ---
 
-## [最新驱动版 · 兼容 FW v1.09.00] - 2026-12-22（全新可自定义暗黑 UI + 三项核心防呆修复）
+## [v1.15.00] - 2026-12-22（驱动 v1.15.00 · 兼容固件 v1.09.00，无需重刷 · 全新可自定义暗黑 UI + 三项核心防呆修复）
 
-> **老用户必读（无需重刷固件）**：本版本为**纯驱动端更新**，**100% 兼容现有的 `v1.09.00` 固件**与 **`v1.09.01` 原厂回滚包**（未改动固件补丁、未改动回滚包）。已经刷过 `v1.09.00` 固件的玩家直接替换新版 `ViperConfig4.exe` 即可使用，无需重刷固件！
+> **老用户必读（无需重刷固件）**：本版本为**纯驱动端更新（驱动 `v1.15.00`）**，**100% 兼容现有的 `v1.09.00` 固件**与 **`v1.09.01` 原厂回滚包**（未改动固件补丁、未改动回滚包、未改动清空持久区底层逻辑）。已经刷过 `v1.09.00` 固件的玩家直接替换新版 `ViperConfig4.exe` 即可使用，无需重刷固件！
 
 ### 一、全新可自定义暗黑 UI（方案 C · 竞技驾驶舱）与独立「⚙ 设置」页
 - **告别原生白标题栏，全面重绘暗黑无边框界面**：采用无边框暗黑窗体 + 32px 自绘标题栏（支持拖动、贴边分屏与双击最大化）+ 8 方向自由缩放（自动记忆窗口尺寸，多屏最大化不遮挡任务栏）。
@@ -40,9 +40,9 @@
 
 ---
 
-### English Changelog (Driver-Only Update · 100% Compatible with FW `v1.09.00`)
+### English Changelog (Driver `v1.15.00` · Compatible with FW `v1.09.00`, No Reflash Needed)
 
-> **No Firmware Reflash Needed**: This is a **driver-only update** that remains **100% compatible with existing `v1.09.00` firmware** and the `v1.09.01` stock rollback package (no firmware patch or rollback binary changes). Simply replace `ViperConfig4.exe` and run.
+> **No Firmware Reflash Needed**: This is a **driver-only update (`v1.15.00`)** that remains **100% compatible with existing `v1.09.00` firmware** and the `v1.09.01` stock rollback package (no firmware patch, rollback binary, or persistent-slot firmware logic changes). Simply replace `ViperConfig4.exe` and run.
 
 - **Brand-New Customizable Dark UI (Plan C · Aero Telemetry) & Dedicated Settings Page**:
   - Borderless dark window with custom 32px title bar, 8-way resizing, multi-monitor taskbar-safe maximize, and 7-page icon dock navigation (`Performance / Sensor / Curve / Keys & Macros / 8K Lab / Firmware / Settings`) plus Simple / Expert mode toggle.
