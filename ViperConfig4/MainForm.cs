@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
@@ -83,7 +83,8 @@ namespace ViperConfig4
 
         // Page 0: 性能总览（五档回报率：1K / 2K / 4K / 8K / 16K，其中 16K = 8K 回报率 + 16K 扫描）
         readonly int[] _rateVals = new[] { 1000, 2000, 4000, 8000, 16000 };
-        readonly Button[] _rateBtns = new Button[5];
+        readonly Button[] _rateBtns = new Button[4];
+        readonly Button[] _scanBtns = new Button[2]; // 传感器刷新率：跟随回报率 / 16K
         int _selectedRate = 8000; // 1000/2000/4000/8000 或 16000 (8K 回报率 + 16K 扫描)
         string _lastLiveModeShort = "";
         int SelectedUsbHz() { return _selectedRate >= 16000 ? 8000 : (_selectedRate > 0 ? _selectedRate : 1000); }
@@ -1462,7 +1463,7 @@ namespace ViperConfig4
                 _prefs.BgImagePath = ofd.FileName;
                 LoadWallpaperFromPrefs();
                 RefreshAdaptiveAccentAndApply(true);
-                SetStatus(L("✓ 已应用自定义背景壁纸，并按 PCL2 自适应规则更新主题色！", "✓ Custom wallpaper applied with PCL2 adaptive accent!"), UiTheme.Accent);
+                SetStatus(L("✓ 已应用自定义背景壁纸，主题色已跟随壁纸更新。", "✓ Custom wallpaper applied; accent color updated."), UiTheme.Accent);
             }
         }
 
@@ -1739,18 +1740,72 @@ namespace ViperConfig4
 
         void HighlightRateButtons()
         {
-            for (int i = 0; i < _rateVals.Length; i++)
+            int usb = SelectedUsbHz();
+            bool want16k = SelectedWants16K();
+            for (int i = 0; i < _rateBtns.Length; i++)
             {
                 if (_rateBtns[i] == null) continue;
-                bool is16kBtn = (_rateVals[i] == 16000);
-                bool sel = (_rateVals[i] == _selectedRate);
-                Color acBg = is16kBtn ? UiTheme.CyanSoft : UiTheme.AccentSoft;
-                Color acFg = is16kBtn ? UiTheme.Cyan : UiTheme.Accent;
-                _rateBtns[i].BackColor = sel ? acBg : UiTheme.Bg;
-                _rateBtns[i].ForeColor = sel ? acFg : (is16kBtn ? UiTheme.Cyan : UiTheme.Muted);
-                _rateBtns[i].FlatAppearance.BorderColor = sel ? acFg : UiTheme.Border;
+                bool sel = (_rateVals[i] == usb);
+                _rateBtns[i].BackColor = sel ? UiTheme.AccentSoft : UiTheme.Bg;
+                _rateBtns[i].ForeColor = sel ? UiTheme.Accent : UiTheme.Muted;
+                _rateBtns[i].FlatAppearance.BorderColor = sel ? UiTheme.Accent : UiTheme.Border;
                 _rateBtns[i].FlatAppearance.BorderSize = sel ? 2 : 1;
             }
+            for (int i = 0; i < _scanBtns.Length; i++)
+            {
+                if (_scanBtns[i] == null) continue;
+                bool is16 = (i == 1);
+                bool allowed = !is16 || usb == 8000;
+                bool sel = is16 ? want16k : !want16k;
+                Color ac = is16 ? UiTheme.Cyan : UiTheme.Accent;
+                Color acSoft = is16 ? UiTheme.CyanSoft : UiTheme.AccentSoft;
+                _scanBtns[i].BackColor = sel ? acSoft : (allowed ? UiTheme.Bg : Color.FromArgb(13, 19, 31));
+                _scanBtns[i].ForeColor = sel ? ac : (allowed ? UiTheme.Muted : Color.FromArgb(62, 76, 98));
+                _scanBtns[i].FlatAppearance.BorderColor = sel ? ac : UiTheme.Border;
+                _scanBtns[i].FlatAppearance.BorderSize = sel ? 2 : 1;
+            }
+            UpdateRateHint();
+        }
+
+        // 回报率与传感器刷新率的统一入口：tier = 1000/2000/4000/8000，或 16000（8000 Hz + 16K 刷新率）
+        void OnTierPicked(int tier)
+        {
+            _selectedRate = tier;
+            HighlightRateButtons();
+            UpdateFrameSyncControlsState();
+            UpdateHeroKpi();
+            int hwTierNow = (_snap.PollingRateHz >= 8000 && _snap.Sensor != null && (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K))
+                ? 16000
+                : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+            if (tier != hwTierNow)
+            {
+                SetStatus(string.Format(
+                    L("已选 {0}，尚未写入。点右下角「应用」或按 Ctrl+S 生效。", "Selected {0}, not applied yet. Click Apply or press Ctrl+S."),
+                    DescribeTier(tier)), UiTheme.Warn);
+                MarkDirty(true);
+            }
+        }
+
+        string DescribeTier(int tier)
+        {
+            if (tier >= 16000) return L("8000 Hz 回报率 + 16K 刷新率", "8000 Hz polling + 16K refresh");
+            return string.Format(L("{0} Hz 回报率", "{0} Hz polling"), tier > 0 ? tier : 1000);
+        }
+
+        void UpdateRateHint()
+        {
+            if (_lblFpsHint == null) return;
+            if (SelectedUsbHz() != 8000)
+            {
+                _lblFpsHint.Text = L("16K 刷新率只在 8000 Hz 下可选；改完点「应用」，断电 5 秒重启后生效。",
+                                     "16K refresh is 8000 Hz only. Apply, then power off 5+ s to take effect.");
+            }
+            else
+            {
+                _lblFpsHint.Text = L("改完点「应用」，断电 5 秒重启后生效。",
+                                     "Apply, then power off 5+ s to take effect.");
+            }
+            _lblFpsHint.ForeColor = UiTheme.Dim;
         }
 
         void UpdateDpiRowsVisible()
@@ -2424,15 +2479,15 @@ namespace ViperConfig4
             {
                 _tglFrameSync.SetCheckedSilent(true);
                 _tglFrameSync.Enabled = false;
-                _lblFsPersist.Text = L("当前为原厂固件或未连接：默认开启原厂帧同步（刷入 v1.13.00 固件解锁全五档自由开关）。",
-                    "Stock FW or offline: stock Frame Sync ON (flash v1.13.00 to unlock all-tier toggle).");
+                _lblFsPersist.Text = L("未连接或原厂固件：帧同步保持开启（刷 v1.13.00 固件后可自由开关）。",
+                    "Offline or stock FW: Frame Sync stays ON (flash v1.13.00 to toggle).");
                 _lblFsPersist.ForeColor = UiTheme.Muted;
                 return;
             }
             var t = _snap.Sensor;
             int targetUsbHz = SelectedUsbHz();
             bool want16k = SelectedWants16K();
-            string tierTag = want16k ? L("16K（8K 回报率 + 16K 扫描）", "16K (8K USB + 16K Scan)") : ((targetUsbHz >= 1000 ? (targetUsbHz / 1000) + "K" : targetUsbHz + "Hz"));
+            string tierTag = want16k ? L("8000 Hz + 16K 刷新率", "8000 Hz + 16K refresh") : (targetUsbHz + " Hz");
             string rej;
             bool canDisableFs = ViperTransport.CanDisableFrameSync(targetUsbHz, want16k, _snap.HookActive, t.PersistSupported, _snap.FirmwareVersion, _zh, out rej);
 
@@ -2449,21 +2504,19 @@ namespace ViperConfig4
             _tglFrameSync.SetCheckedSilent(fsOn);
             _tglFrameSync.Enabled = true;
 
-            bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
             if (!fsOn)
             {
                 _lblFsPersist.Text = string.Format(
-                    L("● {0} · 帧同步已关（异步直出 · 断电 ≥5 秒生效；按 Ctrl+Shift+R 可随时紧急清槽自救）",
-                      "● {0} · Frame Sync OFF (Async · Power-cycle 5+s; Ctrl+Shift+R emergency clears slot)"),
+                    L("{0} · 帧同步关（卡死时按 Ctrl+Shift+R 恢复）",
+                      "{0} · Frame Sync OFF (Ctrl+Shift+R to recover if stuck)"),
                     tierTag);
                 _lblFsPersist.ForeColor = want16k ? UiTheme.Cyan : UiTheme.Warn;
             }
             else
             {
                 _lblFsPersist.Text = string.Format(
-                    L("● {0} · 帧同步已开（硬件锁相稳定{1} · 可随时关闭切换异步）",
-                      "● {0} · Frame Sync ON (Hardware Lock{1} · Toggle OFF for Async)"),
-                    tierTag, isV7 ? L(" · 重启保持", " · Persistent") : "");
+                    L("{0} · 帧同步开", "{0} · Frame Sync ON"),
+                    tierTag);
                 _lblFsPersist.ForeColor = UiTheme.Accent;
             }
         }
@@ -2501,42 +2554,7 @@ namespace ViperConfig4
                 _fpsBtns[0].ForeColor = isLocked ? UiTheme.Warn : UiTheme.Dim;
                 _fpsBtns[0].FlatAppearance.BorderColor = isLocked ? UiTheme.Warn : UiTheme.Border;
             }
-            if (_lblFpsHint != null)
-            {
-                if (curRate < 8000 && curRate != hwRate)
-                {
-                    _lblFpsHint.Text = string.Format(
-                        L("已选目标回报率 {0} Hz（尚未写入）：点击「应用」后传感器 FPS 将自动跟随回报率",
-                          "Target polling {0} Hz (not applied yet): Sensor FPS will auto-follow after clicking Apply"),
-                        curRate);
-                    _lblFpsHint.ForeColor = UiTheme.Warn;
-                }
-                else if (curRate < 8000)
-                {
-                    _lblFpsHint.Text = L(
-                        "独立传感器 FPS 仅在 8000 Hz 回报率下可选（低于 8K 时自动跟随回报率，避免低回报率光标突跳）",
-                        "Independent Sensor FPS is only available at 8000 Hz polling (auto-follow below 8K to prevent jumps)");
-                    _lblFpsHint.ForeColor = UiTheme.Warn;
-                }
-                else if (_fpsOverridePendingReboot && _selectedFpsMode > 0)
-                {
-                    int targetFps = ViperTransport.FpsModeToHz(_selectedFpsMode);
-                    _lblFpsHint.Text = string.Format(
-                        L("已写入目标 {0} FPS（请断电 5 秒以上重启后生效 · 当前硬件实测 {1} FPS）",
-                          "Saved target {0} FPS (power-cycle OFF 5+s to take effect · live {1} FPS)"),
-                        targetFps, actualFps);
-                    _lblFpsHint.ForeColor = UiTheme.Warn;
-                }
-                else
-                {
-                    _lblFpsHint.Text = actualFps > 0
-                        ? string.Format(L("当前传感器实测 {0} FPS · 仅 8K 回报率下可独立切换 8K / 16K（写入后请断电 5 秒以上重启后生效）",
-                                          "Live Sensor: {0} FPS · Independent 8K/16K available at 8K polling (power-cycle OFF 5+ seconds to take effect)"), actualFps)
-                        : L("选好回报率点右下角「应用」；仅 8K 回报率下可选独立 8K/16K FPS（写入后请断电 5 秒以上重启后生效）。",
-                            "Click Apply for polling rate; independent 8K/16K FPS is 8K-only (power-cycle OFF 5+ seconds to take effect).");
-                    _lblFpsHint.ForeColor = UiTheme.Dim;
-                }
-            }
+            UpdateRateHint();
         }
 
         void OnSensorFpsClick(byte fpsMode)

@@ -27,7 +27,7 @@ using System.Windows.Forms;
 namespace ViperConfig4
 {
     /// <summary>
-    /// 方案 C（Aero Telemetry）× PCL2 主题自适应配色引擎、壁纸主色提取与边框流光系统。
+    /// 方案 C（Aero Telemetry）× 主题色自适应配色引擎、壁纸主色提取与边框流光系统。
     /// 纯 .NET Framework 4.8 + C# 5 零外部依赖。
     /// </summary>
     public static class UiTheme
@@ -41,7 +41,7 @@ namespace ViperConfig4
         public static readonly Color BorderBase = Color.FromArgb(34, 48, 74);     // #22304A
         public static readonly Color BorderSoft = Color.FromArgb(26, 38, 60);     // #1A263C
 
-        // 动态派生主题色（参考 PCL2：换壁纸或换主题色时全局即时刷新）
+        // 动态派生主题色（换壁纸或换主题色时全局即时刷新）
         public static Color Accent     = Color.FromArgb(16, 185, 129);   // 主强调色（默认翡翠绿）
         public static Color AccentSoft = Color.FromArgb(16, 54, 48);     // 主色深底
         public static Color AccentBd   = Color.FromArgb(24, 138, 102);   // 主色高亮描边
@@ -71,7 +71,7 @@ namespace ViperConfig4
         public static int BorderAlpha = 220;     // 边框透明度 (0..255)
         public static int ControlAlpha = 220;    // 选项/按钮/内部控件透明度 (80..255)
 
-        // 8 套 PCL2 风格精选主题色预设
+        // 8 套 精选主题色预设
         public static readonly string[] PresetNamesZh = { "翡翠毒蝰", "科技天蓝", "樱花猫粉", "幻影电紫", "落日炽橙", "鎏金琥珀", "绯红战意", "极简霜白" };
         public static readonly string[] PresetNamesEn = { "Emerald", "Sky Blue", "Sakura", "Violet", "Sunset", "Amber", "Crimson", "Frost" };
         public static readonly Color[] PresetColors = {
@@ -96,7 +96,7 @@ namespace ViperConfig4
         }
 
         /// <summary>
-        /// 应用主题强调色，并自动派生深底、高亮描边、PCL2 风格微光边框与顶栏氛围渐变。
+        /// 应用主题强调色，并自动派生深底、高亮描边、微光边框与顶栏氛围渐变。
         /// </summary>
         public static void ApplyAccent(Color accent, int borderTintPct)
         {
@@ -111,7 +111,7 @@ namespace ViperConfig4
         }
 
         /// <summary>
-        /// 参考 PCL2 主题色自适应算法：从自定义壁纸中提取鲜活主色，并校准 HSL 饱和度与明度以适配暗黑界面。
+        /// 主题色自适应算法：从自定义壁纸中提取鲜活主色，并校准 HSL 饱和度与明度以适配暗黑界面。
         /// </summary>
         public static Color ExtractAdaptiveAccent(Image img)
         {
@@ -163,7 +163,7 @@ namespace ViperConfig4
                         Math.Max(0, Math.Min(255, (int)(bucketB[best] / maxW))));
                     float ah, asat, al;
                     RgbToHsl(avg, out ah, out asat, out al);
-                    // 校准至暗黑高对比甜点区（PCL2 风格通透主色）
+                    // 校准至暗黑高对比甜点区（通透主色）
                     asat = Math.Max(0.56f, Math.Min(0.86f, asat));
                     al = Math.Max(0.56f, Math.Min(0.68f, al));
                     return HslToRgb(ah, asat, al);
@@ -410,7 +410,7 @@ namespace ViperConfig4
     }
 
     /// <summary>
-    /// 轻量本地 UI 偏好持久化（ui_prefs.cfg）：保存壁纸、PCL2 主题自适应、自定义色、边框染色与窗口大小。
+    /// 轻量本地 UI 偏好持久化（ui_prefs.cfg）：保存壁纸、主题色自适应、自定义色、边框染色与窗口大小。
     /// </summary>
     public class UiPrefs
     {

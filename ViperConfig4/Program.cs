@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
@@ -174,8 +174,9 @@ namespace ViperConfig4
                     throw new Exception("Profile roundtrip mismatch");
 
                 // 5. 测试传感器模式识别与落地平滑预设映射
-                var t = new SensorTelemetry { Valid = true, ProductId = 0x5A, Reg24_41 = 0x11, Reg24_46 = 0x80, Reg6_57 = 0x64, Reg12_4D = 0x02, Reg24_54 = 0x20 };
-                if (!t.ModeSummary(zh).Contains("Mode A")) throw new Exception("Mode A detect fail");
+                var t = new SensorTelemetry { Valid = true, ProductId = 0x5A, Reg24_40 = 0x41, Reg24_41 = 0x11, Reg24_46 = 0x80, Reg6_57 = 0x64, Reg6_53 = 0x02, Reg12_4D = 0x02, Reg24_54 = 0x20 };
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x41, B24_41 = 0x11, B24_46 = 0x80, B6_57 = 0x64, B6_53 = 0x02 }, zh).Code != "8K_LOCK"
+                    || t.ModeSummary(zh).StartsWith("Custom")) throw new Exception("Mode A (8K lock) detect fail");
                 if (t.LandingPresetIndex() != 0) throw new Exception("Stock landing detect fail");
 
                 // 6. 测试固件版本比较与 Manifest 解析（自包含临时清单，兼容无 patched 目录的干净开源仓库）

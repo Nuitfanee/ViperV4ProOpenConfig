@@ -205,7 +205,7 @@ namespace ViperConfig4
     }
 
     /// <summary>
-    /// Aero Telemetry × PCL2 风格大圆角流光卡片容器（支持主题染色边框、左侧主题胶囊条、半透明壁纸透绘）。
+    /// Aero Telemetry大圆角流光卡片容器（支持主题染色边框、左侧主题胶囊条、半透明壁纸透绘）。
     /// </summary>
     public class CardPanel : Panel
     {
@@ -269,7 +269,7 @@ namespace ViperConfig4
                 }
             }
 
-            // PCL2 风格顶部 1px 主题流光高光线（跟随边框透明度）
+            // 顶部 1px 主题流光高光线（跟随边框透明度）
             if (bdAlpha > 10)
             {
                 using (var glowPen = new Pen(Color.FromArgb((int)(58 * (bdAlpha / 255f)), UiTheme.Accent), 1f))
@@ -279,7 +279,7 @@ namespace ViperConfig4
             int titleRight = 16;
             if (!string.IsNullOrEmpty(CardTitle))
             {
-                // PCL2 风格标题左侧 3×14px 主题色圆角指示条
+                // 标题左侧 3×14px 主题色圆角指示条
                 using (var pill = UiTheme.RoundRect(new RectangleF(14, 13, 3.5f, 15f), 1.7f))
                 using (var br = new SolidBrush(UiTheme.Accent))
                     g.FillPath(br, pill);
@@ -1108,7 +1108,7 @@ namespace ViperConfig4
     }
 
     /// <summary>
-    /// PCL2 风格圆角主题色卡按钮（用于独立「外观」页实时换肤）。
+    /// 圆角主题色卡按钮（用于独立「外观」页实时换肤）。
     /// </summary>
     public class ThemeSwatchButton : Control
     {
