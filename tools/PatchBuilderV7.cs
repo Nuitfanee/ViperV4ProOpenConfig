@@ -27,12 +27,12 @@ using System.Text;
 
 class PatchBuilderV7
 {
-    // === 发布版本占位常量（正式定号时只需修改此处 5 行即可一键重编） ===
+    // === 发布版本常量（v1.13.00 正式候选） ===
     const byte FW_VER_MAJOR = 0x01;
-    const byte FW_VER_MINOR = 0x0A; // 10
-    const byte FW_VER_PATCH = 0x00; // 00 -> 1.10.00
-    const string FW_VER_STR = "1.10.00";
-    const string RB_VER_STR = "1.10.99";
+    const byte FW_VER_MINOR = 0x0D; // 13
+    const byte FW_VER_PATCH = 0x00; // 00 -> 1.13.00
+    const string FW_VER_STR = "1.13.00";
+    const string RB_VER_STR = "1.13.99";
 
     const uint FLASH_BASE = 0x0801C000;
     const int HDR_SIZE = 0x200;
@@ -276,15 +276,15 @@ class PatchBuilderV7
             "  \"releases\": [\n" +
             "    {\n" +
             "      \"version\": \"" + FW_VER_STR + "\",\n" +
-            "      \"title\": \"v" + FW_VER_STR + " Livehook 持久化版（新增 16K 异步 + 全 8B 清槽）\",\n" +
+            "      \"title\": \"v" + FW_VER_STR + " Livehook 持久化版（全五档 1K/2K/4K/8K/16K 帧同步自由开关 + 全 8B 清槽）\",\n" +
             "      \"date\": \"2026-12-23\",\n" +
             "      \"type\": \"custom\",\n" +
             "      \"file\": \"ViperV4Pro_00E600E5_FirmwareUpdater_v" + FW_VER_STR + "_livehook_persist.exe\",\n" +
             "      \"sha256\": \"" + lhSha + "\",\n" +
             "      \"notes\": [\n" +
-            "        \"【核心新增】支持 8000 Hz 下同时开启「关闭帧同步 + 16K 高频扫描」（16K 异步，持久槽 flags & 0x18 == 0x18 -> 写入 b24:41=0x10 且保留 8K Mode A 门禁），冷启动自动重放并防掉回。\",\n" +
-            "        \"【清槽加固】清空板载高级设置命令（op=3, flags=0xFF）升级为清零全部 8 字节持久槽（0x04008BE4..0x04008BEB），彻底消除历史残留位。\",\n" +
-            "        \"【安全基线】完整保留 v1.09.00 的 Mode E 免挂钩、低回报率防倒挂与单寄存器 SPI 路径；RISC-V 与 Bootloader 0 字节改动；支持从 1.04.01 / 1.09.00 / 1.09.90 一步直升。\"\n" +
+            "        \"【核心新增】放开 1K/2K/4K/8K/16K 全五档帧同步自由开关（包含 8K USB + 16K 异步）；apply_persistent_cfg 门禁严格核验 (b24:41, b6:57) 配对（Mode A 0x11/0x64、Mode B 0x12/0x32、Mode C 0x13/0x19、Mode D 0x14/0x19），写入各档精确异步值，休眠唤醒与断电重启均不会回弹。\",\n" +
+            "        \"【清槽加固】清空板载高级设置命令（op=3, flags=0xFF）清零全部 8 字节持久槽（0x04008BE4..0x04008BEB），彻底消除历史残留位。\",\n" +
+            "        \"【安全铁律】严格维持传感器 FPS >= USB Hz 防呆，绝不挂钩 Mode E 低电/充电态（避免拔线断触），RISC-V 与 Bootloader 0 字节改动；高于所有历史版本（含内部 1.10-1.12）支持一步直升。\"\n" +
             "      ]\n" +
             "    }\n" +
             "  ],\n" +
@@ -547,30 +547,59 @@ class PatchBuilderV7
         emit16(0x4620); emit16(0x217F); emit16(0x2218); emitBL(ADDR_SENSOR_WRITE);
         emit16(0x4620); emit16(0x2154); emit16(0x792A); emitBL(ADDR_SENSOR_WRITE); // ldrb r2, [r5, #4]
 
-        // 6b) v1.07.00: 帧同步关闭 (flags bit4 = 0x10) 与 16K 高频锁相 (flags bit3 = 0x08)
-        // 当前已在 bank 24；先读 b24:0x40（使用 uxtb 屏蔽栈高字节垃圾）
+        // 6b) v1.13.00: 全五档（1K/2K/4K/8K/16K）帧同步关闭 (flags bit4 = 0x10) 与 16K 高频 (flags bit3 = 0x08)
+        // 当前已在 bank 24；先检查 frameSyncOff，再严格核验 (b24:40==0x41, b24:41, b6:57) 配对，写入各档对应异步值
         emit16(0x2310); // movs r3, #0x10 (frameSyncOff)
         emit16(0x4233); // tst r3, r6
         br16("beq", "apc_chk_16k");
         emit16(0x4620); emit16(0x2140); emit16(0x466A); emitBL(ADDR_SENSOR_READ); // read b24:0x40
         emit16(0x9800); // ldr r0, [sp, #0]
         emit16(0xB2C0); // uxtb r0, r0
-        emit16(0x2841); // cmp r0, #0x41 (仅在锁相运行态下切换为异步)
-        br16("bne", "apc_b0_restore");
+        emit16(0x2841); // cmp r0, #0x41 (仅在活动锁相运行态下切换为异步)
+        br16("bne", "apc_fsoff_bail");
         emit16(0x4620); emit16(0x2141); emit16(0x466A); emitBL(ADDR_SENSOR_READ); // read b24:0x41
         emit16(0x9800); // ldr r0, [sp, #0]
-        emit16(0xB2C0); // uxtb r0, r0
-        emit16(0x2811); // cmp r0, #0x11 (仅在 8K Mode A 下执行自由异步，绝不破坏 4K=0x12 / 2K=0x13 / 1K=0x14!)
-        br16("bne", "apc_b0_restore");
-        emit16(0x4620); emit16(0x2140); emit16(0x2200); emitBL(ADDR_SENSOR_WRITE); // b24:0x40 = 0x00
-        // 支持 16K 异步：若 flags & 0x18 == 0x18（已确认 bit4=1，此处测 bit3=0x08）写 b24:0x41 = 0x10，否则照旧写 0x11
-        emit16(0x2211); // movs r2, #0x11 (默认 8K 异步)
+        emit16(0xB2C7); // uxtb r7, r0 (暂存原 b24:41 档位: 0x11=8K, 0x12=4K, 0x13=2K, 0x14=1K)
+        // 切到 bank 6 读 b6:0x57 核验与 Mode A..D 的精确配对（天然排除 Mode E 低电 0x0D 与异常态！）
+        emit16(0x4620); emit16(0x217F); emit16(0x2206); emitBL(ADDR_SENSOR_WRITE); // bank 6
+        emit16(0x4620); emit16(0x2157); emit16(0x466A); emitBL(ADDR_SENSOR_READ);  // read b6:0x57
+        emit16(0x9800); // ldr r0, [sp, #0]
+        emit16(0xB2C0); // uxtb r0, r0 (r0 = b6:0x57)
+
+        // 核验 Mode A: b24:41==0x11 && b6:57==0x64（若 flags & 0x08 则升为 16K 异步 0x10）
+        emit16(0x2F11); // cmp r7, #0x11
+        br16("bne", "apc_fs_chk4k");
+        emit16(0x2864); // cmp r0, #0x64
+        br16("bne", "apc_fsoff_bail");
         emit16(0x2308); // movs r3, #0x08 (oc16k bit3)
-        emit16(0x4233); // tst  r3, r6 (flags & 0x08)
-        br16("beq", "apc_fsoff_w41");
-        emit16(0x2210); // movs r2, #0x10 (16K 异步：flags & 0x18 == 0x18)
-        label("apc_fsoff_w41");
-        emit16(0x4620); emit16(0x2141); emitBL(ADDR_SENSOR_WRITE); // b24:0x41 = r2 (0x10 or 0x11)
+        emit16(0x4233); // tst r3, r6
+        br16("beq", "apc_fs_apply");
+        emit16(0x2710); // movs r7, #0x10 (16K 异步：仅在 Mode A 8K 入口生效)
+        br16("b", "apc_fs_apply");
+
+        // 核验 Mode B: b24:41==0x12 && b6:57==0x32 (无线 4K)
+        label("apc_fs_chk4k");
+        emit16(0x2F12); // cmp r7, #0x12
+        br16("bne", "apc_fs_chk2k");
+        emit16(0x2832); // cmp r0, #0x32
+        br16("bne", "apc_fsoff_bail");
+        br16("b", "apc_fs_apply");
+
+        // 核验 Mode C (0x13) / Mode D (0x14): 均要求 b6:57==0x19（严格区分 Mode E 的 0x0D）
+        label("apc_fs_chk2k");
+        emit16(0x2F13); // cmp r7, #0x13
+        br16("beq", "apc_fs_chk19");
+        emit16(0x2F14); // cmp r7, #0x14
+        br16("bne", "apc_fsoff_bail");
+        label("apc_fs_chk19");
+        emit16(0x2819); // cmp r0, #0x19
+        br16("bne", "apc_fsoff_bail");
+
+        // 门禁通过：切回 bank 24，按标准异步序列写入本档位精确值（保留原 b6:57 不动）
+        label("apc_fs_apply");
+        emit16(0x4620); emit16(0x217F); emit16(0x2218); emitBL(ADDR_SENSOR_WRITE); // bank 24
+        emit16(0x4620); emit16(0x2140); emit16(0x2200); emitBL(ADDR_SENSOR_WRITE); // b24:0x40 = 0x00
+        emit16(0x4620); emit16(0x2141); emit16(0x463A); emitBL(ADDR_SENSOR_WRITE); // b24:0x41 = r7 (0x10/11/12/13/14)
         emit16(0x4620); emit16(0x2146); emit16(0x2200); emitBL(ADDR_SENSOR_WRITE); // b24:0x46 = 0x00
         emit16(0x4620); emit16(0x217F); emit16(0x2207); emitBL(ADDR_SENSOR_WRITE); // bank 7
         emit16(0x4620); emit16(0x2140); emit16(0x2241); emitBL(ADDR_SENSOR_WRITE); // b7:0x40 = 0x41
@@ -578,6 +607,7 @@ class PatchBuilderV7
         emit16(0x4620); emit16(0x2153); emit16(0x2201); emitBL(ADDR_SENSOR_WRITE); // b6:0x53 = 0x01
         emit16(0x4620); emit16(0x217F); emit16(0x2207); emitBL(ADDR_SENSOR_WRITE); // bank 7
         emit16(0x4620); emit16(0x2140); emit16(0x2240); emitBL(ADDR_SENSOR_WRITE); // b7:0x40 = 0x40
+        label("apc_fsoff_bail");
         br16("b", "apc_b0_restore");
 
         label("apc_chk_16k");

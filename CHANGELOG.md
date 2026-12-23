@@ -4,46 +4,46 @@
 
 ---
 
-## [v1.16.00-rc1（占位号，待正式定号）] - 2026-12-23（驱动 v1.16.00-rc1 + 固件 v1.10.00 · 正式解锁「16K 异步」+ 实时 SPI/持久槽并排核对 + 窄窗高 DPI 修复）
+## [v1.13.00] - 2026-12-23（驱动与固件统一 v1.13.00 · 回滚包 v1.13.99 · 五档回报率 1K–16K + 全五档帧同步自由开关 + 三重卡死自救）
 
-> **版本号占位提示**：本条目中的驱动 `v1.16.00-rc1`、固件 `v1.10.00` 与原厂回滚包 `v1.10.99` 均为**发布候选（RC）占位号**，最终正式版本号待发布前统一拍板替换（支持从 `v1.04.01` 原厂、`v1.09.00` 正式版及 `v1.09.90` 实验版直接一步升级，并可随时一步回滚原厂 `v1.04.01`）。  
-> **向下兼容**：若暂不刷入新版固件，本版驱动仍 100% 兼容 `v1.09.00` 固件（在 `v1.09.00` 下维持帧同步与 16K 互斥，不开启 16K 异步）。
+> **关于版本号的重要说明（为何驱动号由 v1.15.00 统一为 v1.13.00）**：
+> - 从本版本起，**驱动与固件重新统一版本号为 `v1.13.00`**（固件 `v1.13.00` 严格高于 `v1.04.01` 原厂、`v1.09.00` 旧正式版、`v1.09.90` 实验版以及内部测试过的 `1.10–1.12`，全部支持一步直升；配套原厂无损回滚包为 `v1.13.99`）。
+> - `v1.13.00` 驱动**完整包含并超越此前纯 UI 版 `v1.15.00` 的全部功能与窄窗高 DPI 修复**；经代码审计，驱动内所有版本比较逻辑仅用于对比**鼠标硬件固件号**，绝不会因驱动号从 `v1.15.00` 对齐为 `v1.13.00` 而误判降级或检查更新报错，直接替换运行即可。
+> - 常规发布包不再附带旧版 `1.09.00` 回退包，由内嵌 100% 逐字节原厂镜像的 `v1.13.99_StockRollback.exe` 统一兜底。
 
-### 一、正式支持 8000 Hz「16K 异步（关闭帧同步 + 16K 高频扫描）」
-- **固件补丁升级（`PatchBuilderV7.cs` → 占位 `v1.10.00`，回滚包占位 `v1.10.99`）**：
-  - 在 `apply_persistent_cfg` 的 `frameSyncOff` 分支内，当持久化槽满足 `flags & 0x18 == 0x18`（即同时开启 16K 高频 `bit3` 与关闭帧同步 `bit4`）且处于 8K Mode A 锁相入口（`b24:40 == 0x41 && b24:41 == 0x11`）时，写入 `b24:40=0x00 / b24:41=0x10 / b24:46=0x00 / b6:53=0x01`，在关闭硬件帧同步的同时保持 `0x10`（16K 高频扫描）；仍完整保留 `b24:40 == 0x41 && b24:41 == 0x11` 的 8K 门禁，绝不误触 4K/2K/1K 分频档位。
-  - 修复 `op_persist_write` 清槽仅清前 4 字节的问题，改为**一次清零全部 8 字节**（`Block_A102 +0x34..+0x3B`），杜绝残留 `fpsOverride` 或标志位。
-  - 严格零越界红线：RISC-V 核心区间与 Bootloader `0` 字节改动，仅更新 ARM payload、`img_size` 与 `SHA-256 TLV`；配套回滚包内嵌 100% 逐字节原厂 `v1.04.01`。
-- **驱动正式交互统一（移除实验标识，双开关正交解耦）**：
-  - 性能页原有的 **「硬件帧同步」** 与 **「16K 高频扫描」** 两颗开关在 `8000 Hz + 新版固件` 下完全独立正交：关闭帧同步 + 开启 16K = **16K 异步（持久槽 `flags | 0x18`）**；修改 4 档手感组合或 `Ctrl+Z` 撤销/重做时自动保留当前 16K 异步状态，不再误覆写。
-  - 顶栏 Hero KPI、性能页与传感页状态文案统一显示 **「16K 异步」**（`00 10 00 64 01`）；首次切入 16K 异步前与保存后均弹出明确说明，提示**拔线并将底部开关拨至 OFF 断电 ≥ 5 秒后重启生效**。
-  - 兼容 `v1.09.00` 旧固件：检测到旧固件时自动保持帧同步与 16K 互斥，并给出升级固件提示；低于 `8000 Hz` 回报率时继续严禁开启 16K 与手动关帧同步。
+### 一、回报率五档重构 + 全五档自由开关「硬件帧同步」
+- **驱动界面（`ViperConfig4.exe` `v1.13.00`）**：
+  - 「性能」页回报率重构为清晰五档：**`1K` / `2K` / `4K` / `8K` / `16K`**，其中 **`16K` 档明确标注为「8K 回报率 + 16K 传感器扫描」**，彻底移除易误操作且会诱发低回报率突跳的独立 FPS 覆盖按钮行；
+  - 配备常驻单一 **「硬件帧同步 (Frame Sync)」** 开关，在 `v1.13.00` 固件下**全部五个档位（1K / 2K / 4K / 8K / 16K）均可自由选择开启（硬件锁相）或关闭（异步直出）**，彻底取消旧版「低于 8K 锁定帧同步」的限制与文案；
+  - 新旧固件分级混用保护：连旧固件 `v1.09.00` 时自动锁住 16K 异步与 1K/2K/4K 关帧同步并提示升级；连 `v1.09.90` 时放行 8K/16K 异步、锁住 1K/2K/4K 关帧同步；刷入 `v1.13.00` 固件后请配套使用 `v1.13.00` 驱动（避免旧版 `v1.09/v1.15` 驱动误读或覆写新标志位）。
+- **固件补丁（`PatchBuilderV7.cs` → `v1.13.00`，回滚包 `v1.13.99`）**：
+  - 放开 `1K / 2K / 4K / 8K / 16K` 全五档关帧同步掉电持久化：`apply_persistent_cfg` 在 `frameSyncOff (flags & 0x10)` 分支中严格核验 `(b24:40 == 0x41, b24:41, b6:57)` 配对表（Mode A `0x11/0x64`、Mode B `0x12/0x32`、Mode C `0x13/0x19`、Mode D `0x14/0x19`，天然排除 Mode E 低电 `0x0D`），保留各档原生分频与 `b6:57`，仅在 Mode A + `oc16k` 时写 `b24:41 = 0x10`，**休眠唤醒与断电重启均准确重放不掉回帧同步开**；
+  - `op_persist_write` 清槽升级为**清零全 8 字节**（`0x04008BE4..0x04008BEB`）；
+  - 坚守两条固件铁律：`dispatch_sensor_mode` 始终保证 `传感器 FPS ≥ USB Hz`、**绝不挂钩 Mode E 低电/充电态**；RISC-V 区间与 Bootloader `0` 字节改动。
 
-### 二、传感页「实时寄存器与板载持久槽核对」与可选「回到上一正式版」
-- **真实 SPI vs 持久槽并排核对**：传感页新增正式版核对卡片，提供 **「🔍 读回实时寄存器」**（触发底层 `op=2` 真实 SPI 读回 `b24:40 / b24:41 / b24:46 / b6:57 / b6:53`）与 **「复制核对」** 按钮，左右并排（窄窗自动上下堆叠）对比当前传感器实际运行寄存器与板载持久槽（`op=4`）推导预期值，一眼确认 16K 异步（`00 10 00 64 01`）是否已真正生效。
-- **manifest 驱动的可选「回到上一正式版」**：固件页支持在清单附加历史正式版更新器时自动显示安全两步回切按钮（先清空板载高级设置 → 刷原厂回滚包至 `1.04.01` → 等待确认枚举 → 再刷上一正式版），常规单版发布包自动隐藏不占体积。
+### 二、升级安全清槽迁移 + 三重卡死自救 + 工具链统一判定
+- **升级自动安全清槽迁移**：驱动记录上次连接的固件版本，首次发现固件版本变更（或检测到旧版 `1.10–1.12` 遗留的独立 `fpsOverride` / 低回报率 `oc16k` 高危标志）时，自动先清空全 8B 持久槽再干净重写安全基线（保留你的死区/落地平滑/直线修正/降档手感），杜绝历史残留引发光标突跳。
+- **三重键盘与命令行卡死自救**（因异步/16K 写入板载 Flash，若个别垫面/环境异常，单靠断电重启无法自动清槽）：
+  1. **全局快捷键**：在驱动任意页面直接按 **`Ctrl + Shift + R`** 一键清空 8B 持久槽并弹窗提示拔线断电 ≥ 5 秒；
+  2. **完整键盘焦点导航**：自绘 `ToggleSwitch` 新增 `TabStop`、醒目焦点框与 `Space` / `Enter` 切换，纯键盘按 `Tab` + 回车即可切回帧同步开或切换档位；
+  3. **命令行一键清槽**：免开界面，在 `Win+R` 或终端直接运行 **`ViperConfig4.exe --clear-persist`** 即可清空板载 8B 槽，随后拔线断电 ≥ 5 秒恢复（兜底还可刷 `v1.13.99_StockRollback.exe` 回纯原厂 `v1.04.01`）。
+- **实时 SPI 核对与 `ViperBlackboxLab` 统一判定**：传感页保留 **「🔍 读回实时寄存器（真实 SPI `op=2` vs 持久槽 `op=4`）」** 并排核对；驱动 8K 实测页与黑盒测试工具 `ViperBlackboxLab` 共享同一套 `ViperTransport.ClassifyLiveRegs` 实时判定器，精准识别 16K/8K/4K/2K/1K 锁相与异步全部 10 态 + Mode E 低电态。
+- **960×640 窄窗与 125%/150% 高 DPI 缩放修复**：完整继承 `v1.15` 窄窗与高 DPI 排版修复。
 
-### 三、960×640 窄窗与 125%/150% 高 DPI 缩放排版修复
-- 修复 `960×640` 窗口及 Windows `125% / 150%` 缩放下顶部设备下拉框与固件/电池胶囊截断、顶部第二行信息条挤压、以及性能页右侧「板载 DPI 档位」与「抬起落地高度（LOD）」裁切露白边和出现异常滚动条的问题；新增传感页核对卡片与固件页按钮均完整接入自适应重排。
-
-### 四、⚠️「16K 异步」使用风险与异常自救方法（必读）
-- **已知特性与潜在风险**：开启「16K 异步」后传感器脱离 8K USB 帧同步锁相，在极少数特定表面、垫面或高频移动工况下，理论上可能出现轻微拍频抖动或光标异常/无响应。
-- **如果开启后出现指针异常或光标卡死，请按以下步骤恢复（注意：因写入了板载持久槽，仅拔线断电无法自动关闭 16K 异步）**：
-  1. **首选方法（键盘或备用鼠标）**：用键盘（`Tab` / 方向键 / 回车）或另一只鼠标打开 `ViperConfig4.exe`，在「性能」页重新打开 **「硬件帧同步」** 或关闭 **「16K 高频扫描」** 并点击保存（或直接在「固件与更新」页点击 **「清空板载高级设置」**），随后**拔线并将鼠标底部开关拨至 OFF 断电 ≥ 5 秒**，重新上电即完全恢复。
-  2. **兜底方法（无损回滚原厂）**：用 USB 数据线直连电脑，打开「固件与更新」页运行配套的 **`StockRollback` 原厂回滚包**，刷回纯原厂 `v1.04.01` 固件（原厂 DPI / 回报率 / LOD / 角度 / 按键映射均会保留）。
+### 三、⚠️ 使用须知（Mode E 行为与雷云兼容性实证）
+- **充电 / 低电量省电态（Mode E）**：为根治插线充电拔线后断触，固件刻意不挂钩原厂 Mode E（`b6:57=0x0D`）；当鼠标进入低电省电态或充电过渡态时，可能暂时回到原厂帧同步开启状态，恢复正常供电并切回工作档位后会自动重放你的异步设置。
+- **刷入本固件后请勿使用雷云（Synapse）修改鼠标设置**：经对原厂 `Suit2.bin` 静态反汇编审计，原厂 25 处 `Block_A102` 指针引用不直接读写我们的 8B 保留槽（`+0x34..+0x3B`），因此雷云常规单项修改虽不直接抹槽，但**一旦雷云触发配置重置/恢复出厂设置（`memcpy(0x04008BB0, 0x080DE09C, 0x54)`），会整块清零全部 8 字节持久槽**；同时雷云改回报率/校准会与持久槽失同步并抢占 HID 句柄，强烈建议卸载或彻底退出雷云。
 
 ---
 
-### English Changelog (Driver `v1.16.00-rc1` [Placeholder] + Firmware `v1.10.00` [Placeholder])
+### English Changelog (Unified Driver & Firmware `v1.13.00` · Rollback `v1.13.99`)
 
-> **Placeholder Version Notice**: `v1.16.00-rc1` (driver), `v1.10.00` (firmware), and `v1.10.99` (stock rollback) are release-candidate placeholders pending final version lock. Fully backward-compatible with `v1.09.00` firmware (retaining mutual exclusion until upgraded).
+> **Version Alignment Notice**: Starting with `v1.13.00`, driver and firmware versions are unified again (firmware `1.13.00` upgrades cleanly from `1.04.01`, `1.09.00`, `1.09.90`, and internal `1.10–1.12` builds; rollback is `1.13.99`). The driver includes every dark-UI and narrow-window fix from `v1.15.00`; all internal version comparisons operate solely on mouse firmware versions, so adopting `v1.13.00` causes zero update-check or downgrade conflicts.
 
-- **Official 8000 Hz "16K Async" Support (Frame Sync OFF + 16K High-Freq)**:
-  - Firmware (`PatchBuilderV7.cs`): When persistent `flags & 0x18 == 0x18` inside the 8K Mode A gate (`b24:40 == 0x41 && b24:41 == 0x11`), writes `b24:40=0x00 / b24:41=0x10 / b24:46=0x00 / b6:53=0x01`; `op_persist_write` clear path now zeroes all 8 bytes (`+0x34..+0x3B`). Zero bytes modified in RISC-V core or Bootloader.
-  - Driver: Removed experimental labels; the **Frame Sync** and **16K High-Freq** toggles on the Performance page now operate orthogonally at `8000 Hz` on compatible firmware (with clear power-cycle ≥5 s notice and recovery instructions). Quick presets and Undo/Redo preserve active 16K Async state.
-- **Live SPI vs. Persistent Slot Side-by-Side Verification**: Added a permanent verification card on the Sensor page to read live SPI registers (`op=2`) side-by-side against the onboard persistent slot (`op=4`) with one-click copy.
-- **Narrow Window & High-DPI Layout Fixes**: Resolved truncation, overlapping badges, and clipped DPI/LOD cards at `960×640` and `125%/150%` Windows scaling.
-- **Risk & Recovery Notice**: Because 16K Async is persisted in onboard Flash, **a simple power-cycle will not disable it** if tracking stalls or feels abnormal. Use keyboard navigation or a second mouse to turn Frame Sync back ON / disable 16K (or click **Clear Adv. Settings** on the Firmware page) and power-cycle OFF for ≥5 s, or flash the included `StockRollback` updater to return to byte-exact stock `v1.04.01`.
+- **5-Tier Polling (`1K / 2K / 4K / 8K / 16K`) + All-Tier Frame Sync Toggle**: `16K` is explicitly labeled **8K USB Polling + 16K Sensor Scan**; on firmware `v1.13.00`, Frame Sync can be freely toggled ON/OFF across all 5 tiers. Firmware `apply_persistent_cfg` verifies `(b24:40==0x41, b24:41, b6:57)` pairs for Mode A–D (`0x11/0x64`, `0x12/0x32`, `0x13/0x19`, `0x14/0x19`) so wake-from-sleep and cold reboots never revert to Frame Sync ON while keeping `Sensor FPS >= USB Hz` and leaving Mode E untouched.
+- **Upgrade Safety Migration**: Automatically clears and cleanly rewrites the 8B persistent slot on firmware version changes (or legacy `fpsOverride` / sub-8K `oc16k` hazards) while preserving feel settings.
+- **Triple Freeze Recovery**: Global `Ctrl+Shift+R` emergency slot clear, keyboard `Tab` + `Space`/`Enter` support on custom `ToggleSwitch`, and headless CLI `ViperConfig4.exe --clear-persist` (always power-cycle OFF ≥5 s after clearing).
+- **Unified Live SPI Classification & Compatibility Notes**: Both `ViperConfig4` and `ViperBlackboxLab` share `ViperTransport.ClassifyLiveRegs` to identify all 10 locked/async states + Mode E. Charging/low-battery Mode E may temporarily revert to stock Frame Sync ON; do not modify settings in Razer Synapse after flashing (Synapse factory/profile resets `memcpy` overwrite the entire `Block_A102` including `+0x34..+0x3B`).
 
 ---
 

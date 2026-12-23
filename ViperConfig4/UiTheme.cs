@@ -428,6 +428,7 @@ namespace ViperConfig4
         public int BorderTintPct = 36;
         public int WinWidth = 1220;
         public int WinHeight = 770;
+        public string LastSeenFwVersion = "";
 
         static string PrefsPath
         {
@@ -471,6 +472,7 @@ namespace ViperConfig4
                     else if (k == "BorderTintPct" && int.TryParse(v, out iv)) p.BorderTintPct = Math.Max(0, Math.Min(100, iv));
                     else if (k == "WinWidth" && int.TryParse(v, out iv)) p.WinWidth = Math.Max(960, Math.Min(3840, iv));
                     else if (k == "WinHeight" && int.TryParse(v, out iv)) p.WinHeight = Math.Max(640, Math.Min(2160, iv));
+                    else if (k == "LastSeenFwVersion") p.LastSeenFwVersion = v;
                 }
             }
             catch { }
@@ -496,6 +498,7 @@ namespace ViperConfig4
                 sb.AppendLine("BorderTintPct=" + BorderTintPct);
                 sb.AppendLine("WinWidth=" + WinWidth);
                 sb.AppendLine("WinHeight=" + WinHeight);
+                sb.AppendLine("LastSeenFwVersion=" + (LastSeenFwVersion ?? ""));
                 string p = PrefsPath;
                 string dir = Path.GetDirectoryName(p);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);

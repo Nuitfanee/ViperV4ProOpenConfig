@@ -81,10 +81,13 @@ namespace ViperConfig4
         readonly PageCanvasPanel[] _pages = new PageCanvasPanel[PAGE_COUNT];
         bool _hasNewFirmware = false;
 
-        // Page 0: 性能总览
-        readonly int[] _rateVals = new[] { 125, 250, 500, 1000, 2000, 4000, 8000 };
-        readonly Button[] _rateBtns = new Button[7];
-        int _selectedRate = 8000;
+        // Page 0: 性能总览（五档回报率：1K / 2K / 4K / 8K / 16K，其中 16K = 8K 回报率 + 16K 扫描）
+        readonly int[] _rateVals = new[] { 1000, 2000, 4000, 8000, 16000 };
+        readonly Button[] _rateBtns = new Button[5];
+        int _selectedRate = 8000; // 1000/2000/4000/8000 或 16000 (8K 回报率 + 16K 扫描)
+        string _lastLiveModeShort = "";
+        int SelectedUsbHz() { return _selectedRate >= 16000 ? 8000 : (_selectedRate > 0 ? _selectedRate : 1000); }
+        bool SelectedWants16K() { return _selectedRate == 16000; }
         CheckBox _chkSplitXY, _chkDpiStep1;
         readonly RadioButton[] _dpiRadios = new RadioButton[5];
         readonly NumericUpDown[] _dpiX = new NumericUpDown[5];
@@ -217,7 +220,8 @@ namespace ViperConfig4
             DoubleBuffered = true;
             KeyPreview = true;
             KeyDown += (s, e) => {
-                if (e.Control && e.KeyCode == Keys.Z) { PerformUndo(); e.Handled = true; }
+                if (e.Control && e.Shift && e.KeyCode == Keys.R) { EmergencyClearPersistSlot(); e.Handled = true; e.SuppressKeyPress = true; }
+                else if (e.Control && e.KeyCode == Keys.Z) { PerformUndo(); e.Handled = true; }
                 else if (e.Control && e.KeyCode == Keys.Y) { PerformRedo(); e.Handled = true; }
                 else if (e.Control && e.KeyCode == Keys.S && _currentTab <= 3) { ApplyCurrentPage(); e.Handled = true; }
             };
@@ -584,17 +588,29 @@ namespace ViperConfig4
                 if (_dpiRadios[i] != null && _dpiRadios[i].Checked) { activeIdx = i; break; }
             int curDpi = (_dpiX[activeIdx] != null) ? (int)_dpiX[activeIdx].Value : 1600;
             int hwRate = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
-            int selRate = _selectedRate > 0 ? _selectedRate : hwRate;
-            string rateTxt = (selRate != hwRate)
-                ? string.Format(L("{0}→{1}Hz(未应用)", "{0}→{1}Hz*"), hwRate, selRate)
-                : (hwRate + " Hz");
-            int fps = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.ActualSensorFps() : hwRate;
-            bool is16kAsync = (_snap.Sensor != null && _snap.Sensor.Valid && (_snap.Sensor.Is16KAsyncActive || (_snap.Sensor.Persist16KAsync && hwRate >= 8000)));
-            string fpsTxt = is16kAsync
-                ? L("16K 异步", "16K Async")
-                : (_fpsOverridePendingReboot
-                    ? string.Format(L("{0} FPS(待重启)", "{0} FPS (reboot)"), fps)
-                    : (fps + " FPS"));
+            bool hw16k = (_snap.Sensor != null && _snap.Sensor.Valid && hwRate >= 8000 && (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K));
+            int hwTier = hw16k ? 16000 : hwRate;
+            int selTier = _selectedRate > 0 ? _selectedRate : hwTier;
+            string tierNameHw = hwTier == 16000 ? "16K(8K USB)" : (hwTier >= 1000 ? (hwTier / 1000) + "K" : hwTier + "Hz");
+            string tierNameSel = selTier == 16000 ? "16K" : (selTier >= 1000 ? (selTier / 1000) + "K" : selTier + "Hz");
+            string rateTxt = (selTier != hwTier)
+                ? string.Format(L("{0}→{1}(未应用)", "{0}→{1}*"), tierNameHw, tierNameSel)
+                : tierNameHw;
+            bool fsOnNow = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.FrameSyncEnabled : true;
+            string fpsTxt;
+            if (_snap.Sensor != null && _snap.Sensor.Valid)
+            {
+                if (_snap.Sensor.Is16KAsyncActive || (_snap.Sensor.Persist16KAsync && hwRate >= 8000))
+                    fpsTxt = L("16K 异步", "16K Async");
+                else if (hw16k)
+                    fpsTxt = L("16K 帧同步", "16K Sync");
+                else
+                    fpsTxt = string.Format(fsOnNow ? L("{0} 帧同步", "{0} Sync") : L("{0} 异步", "{0} Async"), hwRate >= 1000 ? (hwRate / 1000) + "K" : hwRate + "Hz");
+            }
+            else
+            {
+                fpsTxt = hwRate + " Hz";
+            }
             int lift = _sldLodLift != null ? _sldLodLift.Value : _snap.LodLift;
             int land = _sldLodLand != null ? _sldLodLand.Value : _snap.LodLand;
             string lodTxt = (_radLodAsym != null && _radLodAsym.Checked) ? string.Format("{0}/{1}", lift, land) : L("对称", "Sym");
@@ -1725,10 +1741,14 @@ namespace ViperConfig4
         {
             for (int i = 0; i < _rateVals.Length; i++)
             {
+                if (_rateBtns[i] == null) continue;
+                bool is16kBtn = (_rateVals[i] == 16000);
                 bool sel = (_rateVals[i] == _selectedRate);
-                _rateBtns[i].BackColor = sel ? UiTheme.AccentSoft : UiTheme.Bg;
-                _rateBtns[i].ForeColor = sel ? UiTheme.Accent : UiTheme.Muted;
-                _rateBtns[i].FlatAppearance.BorderColor = sel ? UiTheme.Accent : UiTheme.Border;
+                Color acBg = is16kBtn ? UiTheme.CyanSoft : UiTheme.AccentSoft;
+                Color acFg = is16kBtn ? UiTheme.Cyan : UiTheme.Accent;
+                _rateBtns[i].BackColor = sel ? acBg : UiTheme.Bg;
+                _rateBtns[i].ForeColor = sel ? acFg : (is16kBtn ? UiTheme.Cyan : UiTheme.Muted);
+                _rateBtns[i].FlatAppearance.BorderColor = sel ? acFg : UiTheme.Border;
                 _rateBtns[i].FlatAppearance.BorderSize = sel ? 2 : 1;
             }
         }
@@ -1818,21 +1838,71 @@ namespace ViperConfig4
             SetStatus(_zh ? "正在读取设备板载与传感器状态..." : "Reading device and sensor snapshot...", UiTheme.Muted);
             Application.DoEvents();
             _snap = _transport.ReadFullSnapshot();
+            string migrationNotice = null;
+            if (!_previewMode && _snap.Connected && !string.IsNullOrEmpty(_snap.FirmwareVersion) && _snap.FirmwareVersion != "-")
+            {
+                var mig = ViperTransport.PlanFirmwareMigration(_prefs.LastSeenFwVersion, _snap.FirmwareVersion, _snap, _zh);
+                if (mig.NeedCleanAndRewrite)
+                {
+                    bool migOk = _transport.ExecuteFirmwareMigration(mig);
+                    ErrorReporter.Log(migOk ? "INFO" : "WARN", "FirmwareMigration(" + _prefs.LastSeenFwVersion + " -> " + _snap.FirmwareVersion + "): ok=" + migOk + " | " + mig.Reason);
+                    if (migOk)
+                    {
+                        _prefs.LastSeenFwVersion = _snap.FirmwareVersion;
+                        _prefs.Save();
+                        _snap = _transport.ReadFullSnapshot();
+                        migrationNotice = mig.Reason + L("\r\n\r\n建议立即拔掉 USB 线并将底部开关拨至 OFF 断电 ≥5 秒后重新开机，以确保新固件完全以干净状态运行。",
+                            "\r\n\r\nPlease unplug USB and power-cycle bottom switch OFF for 5+ seconds so the new firmware boots cleanly.");
+                    }
+                }
+                else if (_prefs.LastSeenFwVersion != _snap.FirmwareVersion)
+                {
+                    _prefs.LastSeenFwVersion = _snap.FirmwareVersion;
+                    _prefs.Save();
+                }
+            }
             BindSnapshotToUi();
             UpdateBadges();
             CheckFirmwareUpdates(true);
-            if (_snap.Connected)
+            if (!string.IsNullOrEmpty(migrationNotice))
+            {
+                SetStatus("✓ " + L("已完成固件升级安全清槽迁移，请断电 ≥5 秒重启", "Safe 8B persistent slot migration complete — power-cycle OFF 5+s"), UiTheme.Warn);
+                MessageBox.Show(this, migrationNotice, L("升级安全清槽迁移完成", "Upgrade Safety Migration Complete"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else if (_snap.Connected)
                 SetStatus(_zh ? string.Format("已连接 Viper V4 Pro (0x{0:X4}) · FW {1} · {2}", _snap.Pid, _snap.FirmwareVersion, _snap.HookActive ? "Livehook 已就绪" : "原厂模式")
                               : string.Format("Connected Viper V4 Pro (0x{0:X4}) · FW {1}", _snap.Pid, _snap.FirmwareVersion), UiTheme.Accent);
             else
                 SetStatus(_zh ? "当前无线接口鼠标侧未响应（可能处于休眠或已插 USB 线），请唤醒鼠标或切换至 00E5 有线接口。" : "Mouse interface did not respond (sleeping or on USB cable).", UiTheme.Warn);
         }
 
+        void EmergencyClearPersistSlot()
+        {
+            if (_previewMode)
+            {
+                SetStatus(L("离线预览模式下不会执行硬件清槽（实机按 Ctrl+Shift+R 可紧急清空 8B 持久槽）。", "Preview mode — Ctrl+Shift+R emergency clears 8B Flash slot on live hardware."), UiTheme.Warn);
+                return;
+            }
+            if (!_snap.Connected || !_snap.HookActive || !_snap.Sensor.PersistSupported)
+            {
+                SetStatus(L("当前未检测到支持持久槽的在线设备，无法执行紧急清槽。", "No online persistent-slot device detected."), UiTheme.Err);
+                return;
+            }
+            bool ok = _transport.ClearPersistentSensor();
+            if (ok) ReadSnapshotAndBind();
+            string msg = ok
+                ? L("✓ [Ctrl+Shift+R 紧急自救] 已清空板载 8B 高级设置持久槽！\r\n\r\n请立即拔掉 USB 线，将鼠标底部开关拨至 OFF 断电 ≥5 秒后重新开机，即可恢复纯原厂帧同步与默认传感器设置。",
+                    "✓ [Ctrl+Shift+R Recovery] Cleared onboard 8B persistent slot!\r\n\r\nUnplug USB and switch bottom power OFF for 5+ seconds to restore stock state.")
+                : L("✗ 紧急清槽失败，请改用有线直连或运行命令行：ViperConfig4.exe --clear-persist", "✗ Emergency clear failed. Connect USB or run: ViperConfig4.exe --clear-persist");
+            SetStatus(ok ? L("✓ 紧急清槽成功，请拔线断电 ≥5 秒重启", "✓ Emergency clear succeeded — power-cycle OFF 5+s") : L("✗ 紧急清槽失败", "✗ Emergency clear failed"), ok ? UiTheme.Accent : UiTheme.Err);
+            MessageBox.Show(this, msg, L("紧急自救 · 清空板载持久槽", "Emergency Recovery · Clear Persist"), MessageBoxButtons.OK, ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
+        }
+
         void LoadPreviewData()
         {
             _snap = new DeviceSnapshot
             {
-                Connected = true, Pid = 0x00E6, FirmwareVersion = "1.10.00", HookActive = true,
+                Connected = true, Pid = 0x00E6, FirmwareVersion = "1.13.00", HookActive = true,
                 BatteryPercent = 88, Charging = 0, PollingRateHz = 8000, ActiveStage = 2,
                 LodAsymmetric = true, LodLift = 11, LodLand = 3, SleepSeconds = 300, LowBatteryPercent = 30,
                 DynEnabled = false, DynMode = 3, DynThreshold = 0, RotationAngle = 0, CustomCurveValid = true,
@@ -1927,7 +1997,9 @@ namespace ViperConfig4
             _loadingUi = true;
             try
             {
-                _selectedRate = (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+                bool hw16kNow = _snap.PollingRateHz >= 8000 && _snap.Sensor != null && _snap.Sensor.Valid &&
+                    (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K);
+                _selectedRate = hw16kNow ? 16000 : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
                 HighlightRateButtons();
 
                 _stageCount = Math.Max(1, Math.Min(5, _snap.Stages.Count));
@@ -2059,10 +2131,14 @@ namespace ViperConfig4
                     _lblLandVal.Text = DescribeLanding(lv, _zh);
 
                     _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
-                    HighlightFpsButtons(hookOn && isV7, actFps);
                     _lblFpsCompare.Text = (t.Is16KAsyncActive || (t.Persist16KAsync && _snap.PollingRateHz >= 8000))
-                        ? string.Format(L("实时：USB {0}Hz → 传感器 16K 异步", "Live: USB {0}Hz → 16K Async"), _snap.PollingRateHz)
-                        : string.Format(L("实时：USB {0}Hz → 传感器 {1} FPS", "Live: USB {0}Hz → {1} FPS"), _snap.PollingRateHz, actFps);
+                        ? L("8K 回报率 + 16K 扫描 · 异步", "8K Polling + 16K Scan · Async")
+                        : ((t.Is16KActive || (t.PersistOc16K && _snap.PollingRateHz >= 8000))
+                            ? L("8K 回报率 + 16K 扫描 · 帧同步", "8K Polling + 16K Scan · Sync")
+                            : string.Format(t.FrameSyncEnabled
+                                ? L("USB {0}Hz · 帧同步开 ({1} FPS)", "USB {0}Hz · FS ON ({1} FPS)")
+                                : L("USB {0}Hz · 异步 ({1} FPS)", "USB {0}Hz · Async ({1} FPS)"),
+                              _snap.PollingRateHz, actFps));
                 }
                 else
                 {
@@ -2145,43 +2221,31 @@ namespace ViperConfig4
 
             if (_currentTab == 0 || _currentTab == 1)
             {
-                byte desiredFpsOverride = _snap.Sensor.PersistFpsOverride;
-                bool fpsAutoAdjusted = false;
-                bool fpsResetNeedPowerCycle = false;
-                // Bug ③：不仅纠正「帧率低于回报率」，只要目标 USB 回报率 < 8000 Hz 且板载存在独立帧率或 16K 覆盖，
-                // 均自动改回 0（自动跟随）并清除 oc16k，随后提示用户断电 5 秒重启让原厂低回报率模式干净生效。
-                bool needResetFps = false;
-                if (_snap.HookActive && _snap.Sensor.PersistSupported)
+                int targetUsbHz = SelectedUsbHz();
+                bool want16k = SelectedWants16K();
+                bool wantFsOff = _snap.HookActive && !_tglFrameSync.Checked;
+                if (want16k && (!_snap.HookActive || !_snap.Sensor.PersistSupported))
                 {
-                    if (_selectedRate < 8000 && (desiredFpsOverride != 0 || _snap.Sensor.PersistOc16K))
-                        needResetFps = true;
-                    else if (desiredFpsOverride != 0 && !ViperTransport.IsIndependentFpsAllowed(_selectedRate, desiredFpsOverride))
-                        needResetFps = true;
+                    SetStatus(L("⚠ 16K 档（8K 回报率 + 16K 扫描）需要刷入持久化 Livehook 固件（v1.13.00）。", "⚠ 16K tier requires persistent Livehook FW (v1.13.00)."), UiTheme.Err);
+                    return;
                 }
-                if (needResetFps)
+                if (wantFsOff)
                 {
-                    desiredFpsOverride = 0;
-                    fpsAutoAdjusted = true;
-                    fpsResetNeedPowerCycle = true;
-                    byte dz0 = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
-                    byte la0, lb0;
-                    LandingSliderToRegs(_sldLanding.Value, out la0, out lb0);
-                    bool fsOff0 = (_selectedRate < 8000) ? _snap.Sensor.PersistFrameSyncOff : !_tglFrameSync.Checked;
-                    bool oc0 = (_selectedRate >= 8000) && !fsOff0 && _tglOc16k.Checked;
-                    bool clrFpsOk = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz0, la0, lb0, oc0, fsOff0, 0);
-                    allOk &= clrFpsOk;
-                    ErrorReporter.Log("INFO", string.Format("Low-polling FPS auto-reset: targetRate={0}Hz, prevOverride={1}, prevOc16k={2}, writeOk={3}",
-                        _selectedRate, _snap.Sensor.PersistFpsOverride, _snap.Sensor.PersistOc16K, clrFpsOk));
-                    log.Add(clrFpsOk
-                        ? L("独立FPS已自动改回跟随(请断电5秒以上重启后生效)", "Sensor FPS reset to Auto (power-cycle OFF 5+ seconds to take effect)")
-                        : L("独立FPS恢复跟随:FAIL", "Sensor FPS Auto-reset:FAIL"));
+                    string fsRej;
+                    if (!ViperTransport.CanDisableFrameSync(targetUsbHz, want16k, _snap.HookActive, _snap.Sensor.PersistSupported, _snap.FirmwareVersion, _zh, out fsRej))
+                    {
+                        SetStatus("⚠ " + fsRej, UiTheme.Warn);
+                        MessageBox.Show(this, fsRej, L("当前固件不支持该组合", "Unsupported on Current Firmware"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        wantFsOff = false;
+                        _tglFrameSync.SetCheckedSilent(true);
+                    }
                 }
 
-                bool rateChanged = (_selectedRate != _snap.PollingRateHz);
+                bool rateChanged = (targetUsbHz != _snap.PollingRateHz);
                 if (rateChanged)
                 {
-                    bool ok = _transport.SetPollingRate(_selectedRate);
-                    allOk &= ok; log.Add(L("轮询率:", "Polling:") + (ok ? "OK" : "FAIL"));
+                    bool ok = _transport.SetPollingRate(targetUsbHz);
+                    allOk &= ok; log.Add(L("回报率:", "Polling:") + (ok ? "OK" : "FAIL"));
                     if (ok) { _fpsOverridePendingReboot = false; _fpsOverridePrevActualFps = 0; }
                 }
                 var stages = new List<DpiStage>();
@@ -2248,33 +2312,34 @@ namespace ViperConfig4
                     }
                 }
                 bool sensorWriteDone = false;
-                if (_snap.HookActive && !fpsAutoAdjusted)
+                bool needPowerCycleHint = false;
+                if (_snap.HookActive)
                 {
                     byte dz = (byte)Math.Max(0, Math.Min(63, _sldDeadzone.Value));
                     byte landA, landB;
                     LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
-                    bool can8kWrite = (_selectedRate >= 8000);
                     bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
-                    bool fsOff = can8kWrite ? !_tglFrameSync.Checked : _snap.Sensor.PersistFrameSyncOff;
-                    bool fsOn = !fsOff;
-                    bool oc16k = can8kWrite && (fsOn || supports16kAsync) && _tglOc16k.Checked;
+                    bool fsOff = wantFsOff;
+                    bool oc16k = want16k && (targetUsbHz >= 8000);
                     var st = _snap.Sensor;
-                    bool cur16kAny = st.Is16KActive || st.Is16KAsyncActive;
+                    bool cur16kAny = st.Is16KActive || st.Is16KAsyncActive || st.PersistOc16K;
+                    bool curFsOff = !st.FrameSyncEnabled || st.PersistFrameSyncOff;
                     bool sensorChanged = !st.Valid ||
                         _chkDisableRest.Checked != st.DisableRest ||
                         _chkAngleSnap.Checked != (st.AngleSnapping == 1) ||
                         _chkDownshift.Checked != st.CpiDownshift ||
                         dz != (byte)st.DeadzoneRaw ||
                         landA != st.Reg12_4D || landB != st.Reg24_54 ||
-                        (can8kWrite && (fsOn != st.FrameSyncEnabled || oc16k != cur16kAny));
+                        fsOff != curFsOff || oc16k != cur16kAny || st.PersistFpsOverride != 0;
                     if (sensorChanged)
                     {
                         sensorWriteDone = true;
+                        if (fsOff != curFsOff || oc16k != cur16kAny || rateChanged) needPowerCycleHint = true;
                         if (_snap.Sensor.PersistSupported)
                         {
                             bool ok = (fsOff && oc16k && supports16kAsync)
-                                ? _transport.WritePersistentSensor16KAsync(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, desiredFpsOverride)
-                                : _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, desiredFpsOverride);
+                                ? _transport.WritePersistentSensor16KAsync(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, 0)
+                                : _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, 0);
                             allOk &= ok;
                             log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
                         }
@@ -2291,26 +2356,18 @@ namespace ViperConfig4
                     }
                 }
 
-                // 仅做纯只读锁相健康检查，绝不在运行中切档重训；若改过 LOD 或检测到锁相未对齐，仅提示用户断电 5 秒重启恢复原厂锁相
+                // 仅做纯只读锁相健康检查，绝不在运行中切档重训；涉及异步/16K/LOD 变动统一提示断电 ≥5 秒重启生效
                 bool touchedSensor = lodChanged || dpiChanged || sensorWriteDone;
-                if (touchedSensor && !fpsResetNeedPowerCycle && _snap.HookActive && _snap.Sensor != null && !_snap.Sensor.PersistFrameSyncOff && _tglFrameSync.Checked)
+                if (needPowerCycleHint || (touchedSensor && lodChanged))
                 {
-                    int curRate = _selectedRate > 0 ? _selectedRate : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
-                    int desiredFps = ViperTransport.FpsModeToHz(desiredFpsOverride);
-                    if (desiredFps <= 0) desiredFps = (_tglOc16k.Checked && curRate >= 8000) ? 16000 : curRate;
-                    int actualFps;
-                    if (rateChanged)
-                        actualFps = desiredFps;
-                    else if (_fpsOverridePendingReboot)
-                        actualFps = _fpsOverridePrevActualFps > 0 ? _fpsOverridePrevActualFps : curRate;
-                    else if (_snap.Sensor.LiveSpiRead && _snap.Sensor.ActualSensorFps() > 0)
-                        actualFps = _snap.Sensor.ActualSensorFps();
-                    else
-                        actualFps = desiredFps;
-
+                    log.Add(L("请拔线并将底部开关拨至 OFF 断电 ≥5 秒重启生效", "Unplug USB & power-cycle OFF 5+s to take effect"));
+                }
+                else if (touchedSensor && _snap.HookActive && _snap.Sensor != null && !wantFsOff)
+                {
+                    int desiredFps = want16k ? 16000 : targetUsbHz;
                     string lockNote;
-                    bool lockOk = _transport.CheckLockHealthy(curRate, desiredFps, actualFps, out lockNote, _zh);
-                    if (!lockOk || lodChanged)
+                    bool lockOk = _transport.CheckLockHealthy(targetUsbHz, desiredFps, desiredFps, out lockNote, _zh);
+                    if (!lockOk)
                     {
                         log.Add(L("建议断电 5 秒以上重启后生效（刷新锁相）", "Power-cycle OFF 5+ seconds to take effect (refresh phase lock)"));
                     }
@@ -2318,16 +2375,6 @@ namespace ViperConfig4
                     {
                         log.Add(lockNote);
                     }
-                }
-                if (fpsResetNeedPowerCycle)
-                {
-                    // 弹窗显式提醒断电重启，避免用户在低回报率下带着残留的高帧率运行态继续游戏引发光标突跳
-                    string pwrTip = (_snap.Pid == 0x00E5)
-                        ? L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请拔掉 USB 线并将底部开关拨至 OFF 断电 5 秒以上重启后生效。",
-                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease unplug USB and power-cycle the bottom switch OFF for 5+ seconds to take effect.")
-                        : L("当前回报率低于 8000 Hz，已自动将独立传感器 FPS 改回「自动跟随」（并关闭 16K 覆盖）以防低回报率光标突跳。\n\n请将鼠标底部电源开关拨至 OFF 断电 5 秒以上重启后生效。",
-                            "Polling rate is below 8000 Hz. Independent Sensor FPS has been reset to Auto-Follow (and 16K override cleared) to prevent cursor jumps.\n\nPlease switch the bottom power button OFF for 5+ seconds and turn back ON to take effect.");
-                    MessageBox.Show(this, pwrTip, L("已恢复传感器 FPS 自动跟随（请断电 5 秒以上重启）", "Sensor FPS Reset to Auto (Power-Cycle 5+ Seconds Required)"), MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             else if (_currentTab == 2)
@@ -2368,127 +2415,56 @@ namespace ViperConfig4
             SetStatus((allOk ? "✓ 已应用并读回校验（可 Ctrl+Z 撤销）：" : "⚠ 部分项目未通过：") + string.Join("  ", log), allOk ? UiTheme.Accent : UiTheme.Warn);
         }
 
-        // Bug ③ & 帧同步三态一致性：严格区分「已选未写入草稿」「硬件实际低回报率」「已写入待断电重启」「硬件实际已生效」
+        // 全五档帧同步状态管理（v1.13.00+ 全五档自由开关；旧固件按能力分级锁定并引导升级）
         void UpdateFrameSyncControlsState()
         {
-            if (_tglFrameSync == null || _tglOc16k == null || _lblFsPersist == null || _lbl16kPersist == null) return;
+            if (_tglFrameSync == null || _lblFsPersist == null) return;
             bool hookOn = _snap != null && _snap.Connected && _snap.HookActive && _snap.Sensor != null && _snap.Sensor.Valid;
             if (!hookOn)
             {
+                _tglFrameSync.SetCheckedSilent(true);
                 _tglFrameSync.Enabled = false;
-                _tglOc16k.Enabled = false;
-                _lblFsPersist.Text = _lbl16kPersist.Text = "";
+                _lblFsPersist.Text = L("当前为原厂固件或未连接：默认开启原厂帧同步（刷入 v1.13.00 固件解锁全五档自由开关）。",
+                    "Stock FW or offline: stock Frame Sync ON (flash v1.13.00 to unlock all-tier toggle).");
+                _lblFsPersist.ForeColor = UiTheme.Muted;
                 return;
             }
             var t = _snap.Sensor;
-            bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
-            int hwRate = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
-            int selRate = _selectedRate > 0 ? _selectedRate : hwRate;
-            bool rateDraftPending = (selRate != hwRate);
+            int targetUsbHz = SelectedUsbHz();
+            bool want16k = SelectedWants16K();
+            string tierTag = want16k ? L("16K（8K 回报率 + 16K 扫描）", "16K (8K USB + 16K Scan)") : ((targetUsbHz >= 1000 ? (targetUsbHz / 1000) + "K" : targetUsbHz + "Hz"));
+            string rej;
+            bool canDisableFs = ViperTransport.CanDisableFrameSync(targetUsbHz, want16k, _snap.HookActive, t.PersistSupported, _snap.FirmwareVersion, _zh, out rej);
 
-            // 1) 已选目标回报率 < 8K，但尚未点击「应用」（硬件当前仍在 >= 8K）
-            if (selRate < 8000 && hwRate >= 8000)
-            {
-                bool fsLive = t.FrameSyncEnabled;
-                bool ocLive = t.Is16KActive && fsLive;
-                _tglFrameSync.SetCheckedSilent(fsLive);
-                _tglOc16k.SetCheckedSilent(ocLive);
-                _tglFrameSync.Enabled = false;
-                _tglOc16k.Enabled = false;
-                string hwModeTxt = fsLive ? L("8K 锁相", "8K Sync") : L("8K 异步", "8K Async");
-                string targetLabel = selRate >= 1000 ? (selRate / 1000) + "K" : (selRate + "Hz");
-                _lblFsPersist.Text = string.Format(
-                    L("待应用 {0}：当前硬件仍为 {1}，点「应用」后启用原生分频锁相",
-                      "Pending {0}: hardware is still {1}; click Apply for native divider lock"),
-                    targetLabel, hwModeTxt);
-                _lblFsPersist.ForeColor = UiTheme.Warn;
-                _lbl16kPersist.Text = L("待应用低回报率（应用后 16K 不可用）", "16K unavailable once applied");
-                _lbl16kPersist.ForeColor = UiTheme.Warn;
-                return;
-            }
-
-            // 2) 已选目标回报率 8K，但尚未点击「应用」（硬件当前仍在 < 8K）
-            if (selRate >= 8000 && hwRate < 8000)
+            bool fsOn = !t.PersistFrameSyncOff && t.FrameSyncEnabled;
+            if (!canDisableFs)
             {
                 _tglFrameSync.SetCheckedSilent(true);
-                _tglOc16k.SetCheckedSilent(false);
                 _tglFrameSync.Enabled = false;
-                _tglOc16k.Enabled = false;
-                _lblFsPersist.Text = string.Format(
-                    L("待应用 8K：当前硬件仍为 {0}Hz 原生锁相，点「应用」后可手动开关",
-                      "Pending 8K: hardware is still {0}Hz native lock; click Apply first"),
-                    hwRate);
+                _lblFsPersist.Text = "⚠ " + rej;
                 _lblFsPersist.ForeColor = UiTheme.Warn;
-                _lbl16kPersist.Text = L("点「应用」切至 8K 后可用", "Available after applying 8K");
-                _lbl16kPersist.ForeColor = UiTheme.Warn;
                 return;
             }
 
-            // 3) 硬件实际运行在低于 8000 Hz（且未切草稿到 8K）
-            if (hwRate < 8000)
-            {
-                _tglFrameSync.SetCheckedSilent(true);
-                _tglOc16k.SetCheckedSilent(false);
-                _tglFrameSync.Enabled = false;
-                _tglOc16k.Enabled = false;
-                _lblFsPersist.Text = L(
-                    "原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭）",
-                    "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only)");
-                _lblFsPersist.ForeColor = UiTheme.Accent;
-                _lbl16kPersist.Text = L("仅 8K 回报率下可用", "8K polling only");
-                _lbl16kPersist.ForeColor = UiTheme.Muted;
-                return;
-            }
-
-            // 4) 硬件实际运行在 8000 Hz（且目标草稿也为 8000 Hz）：
-            //    新固件 (>= 1.09.90 / 1.10.00+) 允许帧同步与 16K 正交独立（支持 16K 异步 flags=0x18）；旧固件保持互斥。
-            bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
-            bool fsOn = t.FrameSyncEnabled;
-            bool is16kAsync = supports16kAsync && (t.Is16KAsyncActive || t.Persist16KAsync);
-            bool ocOn = is16kAsync || (t.Is16KActive && fsOn) || (isV7 && t.PersistOc16K && fsOn);
-            bool fsEnablePendingReboot = isV7 && !t.PersistFrameSyncOff && !fsOn;
-            bool oc16kPendingReboot = isV7 && t.PersistOc16K && !t.Is16KActive && !t.Is16KAsyncActive;
             _tglFrameSync.SetCheckedSilent(fsOn);
-            _tglOc16k.SetCheckedSilent(ocOn);
-            _tglFrameSync.Enabled = !rateDraftPending;
-            _tglOc16k.Enabled = !rateDraftPending && (fsOn || supports16kAsync);
+            _tglFrameSync.Enabled = true;
 
-            if (is16kAsync)
+            bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
+            if (!fsOn)
             {
-                _lblFsPersist.Text = L("● 16K 异步（帧同步关 · 断电 ≥5 秒生效）", "● 16K Async (FS OFF · Power-cycle 5+s)");
-                _lblFsPersist.ForeColor = UiTheme.Warn;
-                _lbl16kPersist.Text = L("● 16K 异步已开启（flags=0x18 · 重启保持）", "● 16K Async ON (flags=0x18 · Persistent)");
-                _lbl16kPersist.ForeColor = UiTheme.Cyan;
-            }
-            else if (fsEnablePendingReboot)
-            {
-                _lblFsPersist.Text = L("● 已写入开启 · 请断电 5 秒以上重启后生效（当前仍为异步）",
-                                       "● Saved ON · Power-cycle OFF 5+s to take effect (still async)");
-                _lblFsPersist.ForeColor = UiTheme.Warn;
-                _lbl16kPersist.ForeColor = UiTheme.Cyan;
-                _lbl16kPersist.Text = t.PersistOc16K ? L("● 已写入 16K · 请断电 5 秒以上重启后生效", "● Saved 16K · Power-cycle 5+s") : L("● 当前为 8K 帧率", "● Active: 8K");
+                _lblFsPersist.Text = string.Format(
+                    L("● {0} · 帧同步已关（异步直出 · 断电 ≥5 秒生效；按 Ctrl+Shift+R 可随时紧急清槽自救）",
+                      "● {0} · Frame Sync OFF (Async · Power-cycle 5+s; Ctrl+Shift+R emergency clears slot)"),
+                    tierTag);
+                _lblFsPersist.ForeColor = want16k ? UiTheme.Cyan : UiTheme.Warn;
             }
             else
             {
-                _lblFsPersist.ForeColor = UiTheme.Muted;
-                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭（8K 异步）", "● Reboot: OFF (8K Async)") : L("● 重启保持开启（8K 锁相）", "● Reboot: ON (8K Lock)"))
-                                          : (fsOn ? L("8K 锁相中", "Locked") : L("需升级持久固件", "Update FW to save"));
-
-                if (oc16kPendingReboot)
-                {
-                    _lbl16kPersist.Text = L("● 已写入 16K · 请断电 5 秒以上重启后生效", "● Saved 16K · Power-cycle OFF 5+s to take effect");
-                    _lbl16kPersist.ForeColor = UiTheme.Warn;
-                }
-                else
-                {
-                    _lbl16kPersist.ForeColor = UiTheme.Cyan;
-                    _lbl16kPersist.Text = (!fsOn && !supports16kAsync)
-                        ? L("升级 v1.10.00+ 可开 16K 异步", "Update FW to 1.10.00+ for 16K Async")
-                        : (!fsOn && supports16kAsync)
-                            ? L("可开启（即进入 16K 异步）", "Toggle ON for 16K Async")
-                            : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K 锁相", "● Reboot: 16K Lock") : L("● 当前为 8K 帧率", "● Active: 8K"))
-                                    : (ocOn ? L("需升级持久固件", "Update FW to save") : ""));
-                }
+                _lblFsPersist.Text = string.Format(
+                    L("● {0} · 帧同步已开（硬件锁相稳定{1} · 可随时关闭切换异步）",
+                      "● {0} · Frame Sync ON (Hardware Lock{1} · Toggle OFF for Async)"),
+                    tierTag, isV7 ? L(" · 重启保持", " · Persistent") : "");
+                _lblFsPersist.ForeColor = UiTheme.Accent;
             }
         }
 
@@ -2638,43 +2614,34 @@ namespace ViperConfig4
         void OnFrameSyncOr16KToggled()
         {
             if (_presetBusy) return;
-            int hwRate = (_snap != null && _snap.PollingRateHz > 0) ? _snap.PollingRateHz : 1000;
-            int curRate = _selectedRate > 0 ? _selectedRate : hwRate;
-            if (curRate < 8000)
-            {
-                UpdateFrameSyncControlsState();
-                SetStatus(L("原生帧同步已开启（4K/2K/1K 自带分频锁相，当前固件仅 8K 支持手动关闭），16K 仅限 8000 Hz 回报率。",
-                            "Native Frame Sync ON (4K/2K/1K divider lock; manual OFF is 8K-only); 16K is 8000 Hz only."), UiTheme.Warn);
-                return;
-            }
-            if (!_previewMode && hwRate < 8000)
-            {
-                UpdateFrameSyncControlsState();
-                SetStatus(string.Format(
-                    L("当前鼠标硬件仍运行在 {0} Hz，请先点右下角「应用」切到 8000 Hz 后再切换帧同步 / 16K。",
-                      "Mouse hardware is still at {0} Hz. Click Apply to switch to 8000 Hz before toggling Frame Sync / 16K."), hwRate), UiTheme.Warn);
-                return;
-            }
-            bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
+            int targetUsbHz = SelectedUsbHz();
+            bool want16k = SelectedWants16K();
             bool fsOn = _tglFrameSync.Checked;
-            bool oc16k = _tglOc16k.Checked;
-            if (!fsOn && !supports16kAsync)
+            bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
+
+            if (!fsOn)
             {
-                oc16k = false;
-                _tglOc16k.SetCheckedSilent(false);
-                _tglOc16k.Enabled = false;
+                string rej;
+                if (!ViperTransport.CanDisableFrameSync(targetUsbHz, want16k, _snap.HookActive, _snap.Sensor != null && _snap.Sensor.PersistSupported, _snap.FirmwareVersion, _zh, out rej))
+                {
+                    UpdateFrameSyncControlsState();
+                    SetStatus("✗ " + rej, UiTheme.Warn);
+                    MessageBox.Show(this, rej, L("当前固件不支持", "Unsupported on Current Firmware"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
             }
+
             if (_previewMode)
             {
-                _tglOc16k.Enabled = fsOn || supports16kAsync;
                 if (_snap != null && _snap.Sensor != null)
                 {
+                    _snap.PollingRateHz = targetUsbHz;
                     _snap.Sensor.PersistActive = true;
                     byte pf = (byte)(_snap.Sensor.PersistFlags & ~0x18);
                     if (!fsOn) pf |= 0x10;
-                    if (oc16k) pf |= 0x08;
+                    if (want16k) pf |= 0x08;
                     _snap.Sensor.PersistFlags = pf;
-                    ViperTransport.PopulateTelemetryFromPersist(_snap.Sensor, _snap.PollingRateHz);
+                    ViperTransport.PopulateTelemetryFromPersist(_snap.Sensor, targetUsbHz, _snap.FirmwareVersion, _snap.Pid == 0x00E5);
                     BindSnapshotToUi();
                 }
                 SetStatus(L("离线预览模式下不会写入设备。", "Preview mode — no device writes."), UiTheme.Warn);
@@ -2682,30 +2649,23 @@ namespace ViperConfig4
             }
             if (!_snap.Connected || !_snap.HookActive) return;
 
-            bool entering16kAsync = (!fsOn && oc16k && supports16kAsync);
+            bool entering16kAsync = (!fsOn && want16k && supports16kAsync);
             if (entering16kAsync)
             {
-                string rej;
-                if (!ViperTransport.CanEnable16KAsync(_snap.PollingRateHz, _snap.HookActive, _snap.Sensor.PersistSupported, _snap.FirmwareVersion, _zh, out rej))
-                {
-                    UpdateFrameSyncControlsState();
-                    SetStatus("✗ " + rej, UiTheme.Err);
-                    MessageBox.Show(this, rej, L("无法开启 16K 异步", "Cannot Enable 16K Async"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    return;
-                }
                 if (MessageBox.Show(this, L(
-                        "确认开启「16K 异步」模式（硬件帧同步 OFF + 16K 高频扫描 ON · flags=0x18）？\r\n\r\n" +
+                        "确认开启「16K 异步」模式（8K 回报率 + 16K 扫描 · 帧同步 OFF · flags=0x18）？\r\n\r\n" +
                         "• 会保留你当前的死区、落地平滑、直线修正等其他手感设置；\r\n" +
                         "• 写入板载 Flash 后，必须「拔掉 USB 线 → 底部开关拨到 OFF 断电 ≥5 秒 → 拨回 ON 重启」才会生效；\r\n" +
                         "• 生效后可在「传感」页点击「🔍 读回实时寄存器」核对左右两栏均为 00 10 00 64 01。\r\n\r\n" +
-                        "【安全与卡死自救须知】\r\n" +
-                        "由于该设置会写入板载持久槽，如个别环境出现异常或光标不动，单靠拔线断电无法恢复！\r\n" +
-                        "此时请用键盘（Tab/回车）或备用鼠标关闭 16K / 重新打开帧同步，或在「固件」页点「清空板载高级设置」后再断电 ≥5 秒，或运行原厂回滚包恢复。",
-                        "Enable '16K Async' mode (Frame Sync OFF + 16K ON, Flash flags=0x18)?\r\n\r\n" +
-                        "• Preserves your deadzone, landing smoothing, angle snap, and downshift settings.\r\n" +
-                        "• Unplug USB & power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n" +
-                        "• Verify 00 10 00 64 01 in Sensor tab via 'Read Live Registers'.\r\n\r\n" +
-                        "[RECOVERY NOTICE] Because this writes onboard Flash, power-cycling alone will NOT recover if the sensor freezes. Use keyboard/backup mouse to toggle OFF, click 'Clear Adv. Settings' in FW tab + power-cycle 5+s, or run StockRollback."),
+                        "【卡死自救三重保障】\r\n" +
+                        "因写入板载持久槽，如个别环境出现光标不动，单靠断电无法清除：\r\n" +
+                        "1）直接按键盘快捷键 Ctrl+Shift+R 一键清空 8B 持久槽；\r\n" +
+                        "2）或用键盘 Tab + 回车/空格 重新开启帧同步；\r\n" +
+                        "3）或命令行执行 ViperConfig4.exe --clear-persist 后断电 ≥5 秒恢复！",
+                        "Enable '16K Async' mode (8K Polling + 16K Scan, Frame Sync OFF, flags=0x18)?\r\n\r\n" +
+                        "• Preserves deadzone, landing smoothing, angle snap, and downshift settings.\r\n" +
+                        "• Unplug USB & power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n\r\n" +
+                        "[RECOVERY] Power-cycling alone will NOT clear Flash if frozen: press Ctrl+Shift+R, use Tab+Space/Enter, or run 'ViperConfig4.exe --clear-persist', then power-cycle 5+s."),
                     L("确认开启 16K 异步", "Confirm 16K Async"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 {
                     UpdateFrameSyncControlsState();
@@ -2717,23 +2677,29 @@ namespace ViperConfig4
             Cursor = Cursors.WaitCursor;
             var beforeSnap = _snap.Clone();
             bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
-            SetStatus(L("正在切换帧同步 / 16K 状态...", "Applying Frame Sync / 16K..."), UiTheme.Warn);
+            SetStatus(L("正在写入回报率与帧同步状态...", "Applying polling tier & Frame Sync..."), UiTheme.Warn);
             Application.DoEvents();
             try
             {
-                string detail;
-                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail, _snap.PollingRateHz, supports16kAsync);
+                bool rateOk = true;
+                if (targetUsbHz != _snap.PollingRateHz)
+                {
+                    rateOk = _transport.SetPollingRate(targetUsbHz);
+                    if (rateOk) _snap.PollingRateHz = targetUsbHz;
+                }
+                string detail = "";
+                bool ok = rateOk && _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, want16k, isV7, _zh, out detail, targetUsbHz, supports16kAsync);
                 ReadSnapshotAndBind();
-                if (ok) PushHistory(entering16kAsync ? "开启 16K 异步" : (fsOn ? (oc16k ? "开启 16K 锁相" : "开启帧同步") : "关闭帧同步"), beforeSnap, _snap.Clone());
-                SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? UiTheme.Accent : UiTheme.Err);
+                if (ok) PushHistory(entering16kAsync ? "开启 16K 异步" : (fsOn ? "开启帧同步" : "关闭帧同步"), beforeSnap, _snap.Clone());
+                SetStatus((ok ? "✓ " : "⚠ ") + (rateOk ? detail : L("切换 USB 回报率失败，请唤醒鼠标后重试。", "Polling rate switch failed.")), ok ? UiTheme.Accent : UiTheme.Err);
                 if (ok && entering16kAsync)
                 {
                     MessageBox.Show(this, L(
                             "✓ 「16K 异步」已写入板载持久槽（flags=0x18，其他手感设置已保留）！\r\n\r\n" +
                             "1. 请立即拔掉 USB 线，将鼠标底部开关拨到 OFF 断电 ≥5 秒后再拨回 ON 重启生效；\r\n" +
                             "2. 重启后可在「传感」页点「🔍 读回实时寄存器」核对左右两栏均为 00 10 00 64 01。\r\n\r\n" +
-                            "（如遇异常卡死，单靠断电无法恢复：请用键盘/备用鼠标关开关或去「固件」页点「清空板载高级设置」再断电 5 秒，或刷原厂回滚包。）",
-                            "✓ '16K Async' saved to onboard Flash (flags=0x18)!\r\n\r\n1. Unplug USB and power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n2. Verify 00 10 00 64 01 via 'Read Live Registers' in Sensor tab."),
+                            "（如遇异常卡死，按 Ctrl+Shift+R 或命令行 --clear-persist 清槽后再断电 5 秒即可恢复。）",
+                            "✓ '16K Async' saved to onboard Flash (flags=0x18)!\r\n\r\n1. Unplug USB and power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n2. Verify 00 10 00 64 01 via 'Read Live Registers' in Sensor tab.\r\n\r\n(Recovery: press Ctrl+Shift+R or run --clear-persist, then power-cycle 5+s.)"),
                         L("16K 异步已写入 · 请断电 ≥5 秒生效", "16K Async Saved — Power-Cycle 5+s"),
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
@@ -2785,11 +2751,13 @@ namespace ViperConfig4
                 }
                 else
                 {
+                    var cls = liveRegs.ClassifyInfo(_zh);
+                    _lastLiveModeShort = cls.Code + " (" + liveRegs.ToShortHex() + ")";
                     _lblLiveRegsCol.Text = string.Format(
                         L("[实时 SPI 寄存器 · op=2] ({0})\r\n{1}\r\n简写：{2}  |  {3}",
                           "[Live SPI Regs · op=2] ({0})\r\n{1}\r\nHex: {2}  |  {3}"),
-                        ts, liveRegs.ToLabeledHex(), liveRegs.ToShortHex(), liveRegs.Classify(_zh));
-                    _lblLiveRegsCol.ForeColor = liveRegs.Is16KAsync() ? UiTheme.Accent : UiTheme.Text;
+                        ts, liveRegs.ToLabeledHex(), liveRegs.ToShortHex(), cls.Label);
+                    _lblLiveRegsCol.ForeColor = cls.IsAsync ? UiTheme.Cyan : (cls.IsLockedHealthy ? UiTheme.Accent : UiTheme.Warn);
                 }
             }
             DoResponsiveRelayout();
@@ -3032,10 +3000,13 @@ namespace ViperConfig4
             double std = Math.Sqrt(varSum / n);
             double hz = avg > 0 ? 1000000.0 / avg : 0;
             if (hz > _peakHz && hz <= 9000) _peakHz = hz;
+            string modeBadge = !string.IsNullOrEmpty(_lastLiveModeShort)
+                ? ("SPI:" + _lastLiveModeShort)
+                : ((_snap != null && _snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.ModeSummary(_zh) : "-");
             _lblRawStats.Text = string.Format(
-                L("当前: {0:F0} Hz | 峰值: {1:F0} Hz | 平均间隔: {2:F1} µs | 抖动(StdDev): {3:F1} µs | 样本: {4}",
-                  "Live: {0:F0} Hz | Peak: {1:F0} Hz | Avg: {2:F1} µs | Jitter(StdDev): {3:F1} µs | Samples: {4}"),
-                hz, _peakHz, avg, std, _totalPackets);
+                L("当前: {0:F0} Hz | 峰值: {1:F0} Hz | 间隔: {2:F1} µs | 抖动: {3:F1} µs | 样本: {4} | {5}",
+                  "Live: {0:F0} Hz | Peak: {1:F0} Hz | Avg: {2:F1} µs | Jitter: {3:F1} µs | N: {4} | {5}"),
+                hz, _peakHz, avg, std, _totalPackets, modeBadge);
             _timingGraph.Invalidate();
         }
 

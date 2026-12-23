@@ -34,7 +34,7 @@ namespace ViperConfig4
             Application.SetCompatibleTextRenderingDefault(false);
             UiTheme.EnsureAppDarkMode();
 
-            bool selftest = false, preview = false;
+            bool selftest = false, preview = false, clearPersist = false;
             bool zh = System.Globalization.CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
             string exeName = System.IO.Path.GetFileNameWithoutExtension(Application.ExecutablePath);
             if (exeName.EndsWith("_EN", StringComparison.OrdinalIgnoreCase) || exeName.EndsWith("-EN", StringComparison.OrdinalIgnoreCase))
@@ -45,18 +45,66 @@ namespace ViperConfig4
                 string a = args[i];
                 if (a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)) selftest = true;
                 else if (a.Equals("--preview", StringComparison.OrdinalIgnoreCase)) preview = true;
+                else if (a.Equals("--clear-persist", StringComparison.OrdinalIgnoreCase)) clearPersist = true;
                 else if (a.Equals("--en", StringComparison.OrdinalIgnoreCase)) zh = false;
                 else if (a.Equals("--zh", StringComparison.OrdinalIgnoreCase)) zh = true;
                 else if (a.Equals("--screenshot", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length) shotDir = args[++i];
             }
 
             if (selftest) return RunSelfTest(zh);
+            if (clearPersist) return RunClearPersistCli(zh);
             if (!string.IsNullOrEmpty(shotDir)) return CaptureScreenshots(shotDir, zh);
 
             ErrorReporter.InstallGlobalHandlers(zh);
             Application.AddMessageFilter(new WheelGuardFilter());
             Application.Run(new MainForm(preview, zh));
             return 0;
+        }
+
+        static int RunClearPersistCli(bool zh)
+        {
+            try
+            {
+                var devs = ViperTransport.Discover();
+                if (devs == null || devs.Count == 0)
+                {
+                    string msg = zh
+                        ? "未检测到在线的 Razer Viper V4 Pro（00E5/00E6），请先用 USB 线直连电脑或唤醒鼠标后重试。"
+                        : "No Razer Viper V4 Pro (00E5/00E6) detected. Connect USB or wake the mouse and retry.";
+                    Console.Error.WriteLine(msg);
+                    MessageBox.Show(msg, "ViperConfig 4 --clear-persist", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return 1;
+                }
+                devs.Sort((a, b) => (a.Pid == 0x00E5 ? 0 : 1).CompareTo(b.Pid == 0x00E5 ? 0 : 1));
+                for (int i = 0; i < devs.Count; i++)
+                {
+                    using (var tr = new ViperTransport())
+                    {
+                        if (!tr.Open(devs[i])) continue;
+                        if (tr.ClearPersistentSensor())
+                        {
+                            string okMsg = zh
+                                ? string.Format("✓ 已成功清空 Viper V4 Pro (0x{0:X4}) 板载 8B 高级设置持久槽！\r\n\r\n请立即拔掉 USB 线，并将鼠标底部开关拨至 OFF 断电 ≥ 5 秒后重新开机，即可恢复纯原厂帧同步与默认传感器态。", devs[i].Pid)
+                                : string.Format("Cleared onboard 8B persistent slot on Viper V4 Pro (0x{0:X4}).\r\n\r\nUnplug USB and switch bottom power OFF for 5+ seconds to restore stock state.", devs[i].Pid);
+                            Console.WriteLine(okMsg);
+                            MessageBox.Show(okMsg, "ViperConfig 4 --clear-persist", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            return 0;
+                        }
+                    }
+                }
+                string failMsg = zh
+                    ? "✗ 清空失败：已检测到设备但鼠标未响应 op=3（可能处于休眠、未刷持久化固件，或被雷云占用）。请退出雷云、插有线并重试。"
+                    : "Failed to clear persistent slot (mouse sleeping, stock FW, or Synapse busy).";
+                Console.Error.WriteLine(failMsg);
+                MessageBox.Show(failMsg, "ViperConfig 4 --clear-persist", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 2;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("ERROR: " + ex.Message);
+                MessageBox.Show("ERROR: " + ex.Message, "ViperConfig 4 --clear-persist", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return 3;
+            }
         }
 
         static int CaptureScreenshots(string dir, bool zh)
@@ -175,41 +223,97 @@ namespace ViperConfig4
                 if (ViperTransport.IsLockHealthy(8000, 0x00, 0x11, 0x00, 0x64, 0x01))
                     throw new Exception("Async state must report unhealthy");
 
-                // 6d. 测试正式版 16K 异步 (flags & 0x18 == 0x18) 推导、门禁与版本兼容
+                // 6d. 测试 v1.13.00 全五档帧同步/异步推导、分级固件门禁、统一寄存器判定与迁移清槽
                 var t16a8k = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02 };
-                ViperTransport.PopulateTelemetryFromPersist(t16a8k, 8000);
+                ViperTransport.PopulateTelemetryFromPersist(t16a8k, 8000, "1.13.00", false);
                 if (t16a8k.Reg24_40 != 0x00 || t16a8k.Reg24_41 != 0x10 || t16a8k.Reg24_46 != 0x00 || t16a8k.Reg6_57 != 0x64 || t16a8k.Reg6_53 != 0x01)
                     throw new Exception("flags=0x18 @ 8000Hz must derive 00 10 00 64 01");
                 if (!t16a8k.Is16KAsyncActive || !t16a8k.Persist16KAsync || t16a8k.ActualSensorFps() != 16000)
                     throw new Exception("flags=0x18 @ 8000Hz FPS/status mismatch");
                 if (!t16a8k.ModeSummary(zh).Contains(zh ? "16K 异步" : "16K Async"))
                     throw new Exception("ModeSummary must indicate 16K Async");
-                var t16a4k = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D };
-                ViperTransport.PopulateTelemetryFromPersist(t16a4k, 4000);
-                if (t16a4k.Reg24_40 != 0x41 || t16a4k.Reg24_41 != 0x12 || t16a4k.Reg6_53 != 0x02 || t16a4k.Is16KAsyncActive)
-                    throw new Exception("flags=0x18 @ 4000Hz must stay Mode B");
+
+                // v1.13.00 新固件在 4K/2K/1K 下的异步推导
+                var t4kAsync = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15 };
+                ViperTransport.PopulateTelemetryFromPersist(t4kAsync, 4000, "1.13.00", false);
+                if (t4kAsync.Reg24_40 != 0x00 || t4kAsync.Reg24_41 != 0x12 || t4kAsync.Reg6_57 != 0x32 || t4kAsync.Reg6_53 != 0x01)
+                    throw new Exception("v1.13.00 @ 4000Hz FS=OFF must derive 00 12 00 32 01");
+                var t2kAsync = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15 };
+                ViperTransport.PopulateTelemetryFromPersist(t2kAsync, 2000, "1.13.00", false);
+                if (t2kAsync.Reg24_40 != 0x00 || t2kAsync.Reg24_41 != 0x13 || t2kAsync.Reg6_57 != 0x19 || t2kAsync.Reg6_53 != 0x01)
+                    throw new Exception("v1.13.00 @ 2000Hz FS=OFF must derive 00 13 00 19 01");
+                var t1kAsync = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15 };
+                ViperTransport.PopulateTelemetryFromPersist(t1kAsync, 1000, "1.13.00", false);
+                if (t1kAsync.Reg24_40 != 0x00 || t1kAsync.Reg24_41 != 0x14 || t1kAsync.Reg6_57 != 0x19 || t1kAsync.Reg6_53 != 0x01)
+                    throw new Exception("v1.13.00 @ 1000Hz FS=OFF must derive 00 14 00 19 01");
+
+                // 旧固件 1.09.00 在 4K 下维持原厂锁相推导
+                var tOld4k = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15 };
+                ViperTransport.PopulateTelemetryFromPersist(tOld4k, 4000, "1.09.00", false);
+                if (tOld4k.Reg24_40 != 0x41 || tOld4k.Reg24_41 != 0x12 || tOld4k.Reg6_53 != 0x02)
+                    throw new Exception("Legacy 1.09.00 @ 4000Hz must stay Mode B locked");
+
+                // 统一实时寄存器分类器全态校验
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x10, B24_46 = 0x00, B6_57 = 0x64, B6_53 = 0x01 }, zh).Code != "16K_ASYNC")
+                    throw new Exception("ClassifyLiveRegs 16K_ASYNC fail");
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x12, B24_46 = 0x00, B6_57 = 0x32, B6_53 = 0x01 }, zh).Code != "4K_ASYNC")
+                    throw new Exception("ClassifyLiveRegs 4K_ASYNC fail");
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x13, B24_46 = 0x00, B6_57 = 0x19, B6_53 = 0x01 }, zh).Code != "2K_ASYNC")
+                    throw new Exception("ClassifyLiveRegs 2K_ASYNC fail");
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x14, B24_46 = 0x00, B6_57 = 0x19, B6_53 = 0x01 }, zh).Code != "1K_ASYNC")
+                    throw new Exception("ClassifyLiveRegs 1K_ASYNC fail");
+                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x41, B24_41 = 0x14, B24_46 = 0x00, B6_57 = 0x0D, B6_53 = 0x02 }, zh).Code != "1K_LP_MODE_E")
+                    throw new Exception("ClassifyLiveRegs 1K_LP_MODE_E fail");
+
+                // 分级固件门禁校验
                 string rej;
-                if (!ViperTransport.CanEnable16KAsync(8000, true, true, "1.10.00", zh, out rej))
-                    throw new Exception("1.10.00 @ 8000Hz must allow 16K Async: " + rej);
-                if (ViperTransport.CanEnable16KAsync(4000, true, true, "1.10.00", zh, out rej))
-                    throw new Exception("4000Hz must reject 16K Async");
+                if (!ViperTransport.CanDisableFrameSync(1000, false, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(2000, false, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(4000, false, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(8000, false, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(8000, true, true, true, "1.13.00", zh, out rej))
+                    throw new Exception("v1.13.00 must allow Frame Sync OFF at all 5 tiers: " + rej);
+                if (ViperTransport.CanDisableFrameSync(4000, false, true, true, "1.09.00", zh, out rej))
+                    throw new Exception("Legacy 1.09.00 must block 4K Frame Sync OFF");
+                if (ViperTransport.CanDisableFrameSync(4000, false, true, true, "1.09.90", zh, out rej))
+                    throw new Exception("1.09.90 must block 4K Frame Sync OFF");
                 if (ViperTransport.CanEnable16KAsync(8000, true, true, "1.09.00", zh, out rej))
-                    throw new Exception("Legacy 1.09.00 FW must reject 16K Async");
-                if (ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
-                    throw new Exception("Release candidate APP_VERSION must not contain EXP");
+                    throw new Exception("Legacy 1.09.00 must block 16K Async");
+                if (ErrorReporter.APP_VERSION != "v1.13.00" || ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
+                    throw new Exception("Unexpected APP_VERSION: " + ErrorReporter.APP_VERSION);
+
+                // 升级安全迁移判定（1.12.02 -> 1.13.00 及低回报率 fpsOverride 残留）
+                var migSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 4000 };
+                migSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02, PersistFpsOverride = 3 };
+                var migVer = ViperTransport.PlanFirmwareMigration("1.12.02", "1.13.00", migSnap, zh);
+                if (!migVer.NeedCleanAndRewrite || migVer.Deadzone != 0x00)
+                    throw new Exception("Version change 1.12.02->1.13.00 must trigger migration clean & rewrite");
+                var migHaz = ViperTransport.PlanFirmwareMigration("", "1.13.00", migSnap, zh);
+                if (!migHaz.NeedCleanAndRewrite)
+                    throw new Exception("Legacy fpsOverride/sub-8K 16K hazard must trigger migration clean");
+                var cleanSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 8000 };
+                cleanSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x18, PersistFpsOverride = 0 };
+                if (ViperTransport.PlanFirmwareMigration("1.13.00", "1.13.00", cleanSnap, zh).NeedCleanAndRewrite)
+                    throw new Exception("Same version clean slot must not trigger migration");
+
+                // 键盘可聚焦自救断言
+                using (var tglTest = new ToggleSwitch())
+                {
+                    if (!tglTest.TabStop) throw new Exception("ToggleSwitch must have TabStop=true for keyboard recovery");
+                }
 
                 // 6e. 测试可选「回到上一正式版」通用状态机
                 var singleMf = new FirmwareManifest();
-                singleMf.Releases.Add(new FirmwareRelease { Version = "1.10.00", FileExists = true, Sha256Valid = true });
+                singleMf.Releases.Add(new FirmwareRelease { Version = "1.13.00", FileExists = true, Sha256Valid = true });
                 singleMf.Rollback = new FirmwareRelease { Version = "1.04.01", FileExists = true, Sha256Valid = true };
-                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.Unavailable)
+                if (FirmwareManager.PlanReturnToPreviousStable("1.13.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.Unavailable)
                     throw new Exception("Single-release manifest must report Unavailable");
                 singleMf.Releases.Add(new FirmwareRelease { Version = "1.09.00", FileExists = true, Sha256Valid = true });
-                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.FullThreeStep)
-                    throw new Exception("Dual-release manifest @ 1.10.00 wired must plan FullThreeStep");
+                if (FirmwareManager.PlanReturnToPreviousStable("1.13.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.FullThreeStep)
+                    throw new Exception("Dual-release manifest @ 1.13.00 wired must plan FullThreeStep");
                 if (FirmwareManager.PlanReturnToPreviousStable("1.04.01", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.SkipRollbackFlashTarget)
                     throw new Exception("Dual-release manifest @ 1.04.01 wired must plan SkipRollbackFlashTarget");
-                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E6, singleMf, zh).Action != ReturnToPreviousAction.Blocked)
+                if (FirmwareManager.PlanReturnToPreviousStable("1.13.00", true, 0x00E6, singleMf, zh).Action != ReturnToPreviousAction.Blocked)
                     throw new Exception("Wireless 00E6 must be blocked");
 
                 // 7. 测试 UI 窗体构建与诊断报告（离线，不访问 HID）

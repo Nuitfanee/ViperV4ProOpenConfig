@@ -93,11 +93,11 @@ namespace ViperConfig4
 
                 int usbLblW = (_lblUsbRateTitle != null) ? MeasureTextSize(_lblUsbRateTitle.Text, _lblUsbRateTitle.Font).Width + 6 : 84;
                 int fpsLblW = (_lblSensorFpsTitle != null) ? MeasureTextSize(_lblSensorFpsTitle.Text, _lblSensorFpsTitle.Font).Width + 6 : 84;
-                int rLblW = Math.Max(80, Math.Max(usbLblW, fpsLblW));
-                int rBtnH = Math.Max(32, (int)Math.Round(30f * scale));
+                int rLblW = Math.Max(80, usbLblW);
+                int rBtnH = Math.Max(34, (int)Math.Round(32f * scale));
                 int rLeft = 16 + rLblW + 8;
-                int rGap = 5;
-                int rNormW = Math.Max(42, (leftW - rLeft - 16 - rGap * 6) / 7);
+                int rGap = 6;
+                int rNormW = Math.Max(56, (leftW - rLeft - 16 - rGap * 4) / 5);
                 if (_lblUsbRateTitle != null)
                 {
                     _lblUsbRateTitle.Width = rLblW;
@@ -112,45 +112,19 @@ namespace ViperConfig4
                     _rateBtns[i].Size = new Size(rNormW, rBtnH);
                 }
 
-                int freqBottom = 48 + rBtnH + 14;
-                if (_pnlExpertFpsBlock != null)
+                int hintTop = 48 + rBtnH + 8;
+                int hintH = 20;
+                if (_lblFpsHint != null)
                 {
-                    _pnlExpertFpsBlock.Top = 48 + rBtnH + 8;
-                    _pnlExpertFpsBlock.Width = leftW;
-                    int fBtnH = Math.Max(30, (int)Math.Round(29f * scale));
-                    if (_lblSensorFpsTitle != null)
-                    {
-                        _lblSensorFpsTitle.Width = rLblW;
-                        _lblSensorFpsTitle.Height = Math.Max(20, MeasureTextSize(_lblSensorFpsTitle.Text, _lblSensorFpsTitle.Font).Height + 2);
-                        _lblSensorFpsTitle.Top = 4 + Math.Max(0, (fBtnH - _lblSensorFpsTitle.Height) / 2);
-                    }
-                    int gapF = 6;
-                    int fbW = Math.Max(78, (leftW - rLeft - 16 - gapF * 3) / 4);
-                    int[] order = new int[] { 1, 2, 3, 4 };
-                    for (int pos = 0; pos < order.Length; pos++)
-                    {
-                        var b = _fpsBtns[order[pos]];
-                        if (b == null) continue;
-                        b.Left = rLeft + pos * (fbW + gapF);
-                        b.Top = 4;
-                        b.Size = new Size(fbW, fBtnH);
-                    }
-                    int hintTop = 4 + fBtnH + 6;
-                    int hintH = 20;
-                    if (_lblFpsHint != null)
-                    {
-                        int hintW = Math.Max(200, leftW - 32);
-                        Size hsz = TextRenderer.MeasureText(_lblFpsHint.Text, _lblFpsHint.Font,
-                            new Size(hintW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-                        hintH = Math.Max(18, hsz.Height + 4);
-                        _lblFpsHint.Location = new Point(16, hintTop);
-                        _lblFpsHint.Size = new Size(hintW, hintH);
-                    }
-                    _pnlExpertFpsBlock.Height = hintTop + hintH + 6;
-                    if (_pnlExpertFpsBlock.Visible)
-                        freqBottom = _pnlExpertFpsBlock.Bottom + 4;
+                    int hintW = Math.Max(200, leftW - 32);
+                    Size hsz = TextRenderer.MeasureText(_lblFpsHint.Text, _lblFpsHint.Font,
+                        new Size(hintW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                    hintH = Math.Max(18, hsz.Height + 4);
+                    _lblFpsHint.Location = new Point(16, hintTop);
+                    _lblFpsHint.Size = new Size(hintW, hintH);
                 }
-                _cardFreqHub.Height = freqBottom;
+                if (_pnlExpertFpsBlock != null) _pnlExpertFpsBlock.Visible = false;
+                _cardFreqHub.Height = hintTop + hintH + 10;
             }
 
             int leftY = (_cardFreqHub != null) ? (_cardFreqHub.Bottom + 14) : 0;
@@ -171,29 +145,23 @@ namespace ViperConfig4
                     _lblSensorMode.Left = fsTitleW;
                     _lblSensorMode.Width = Math.Max(120, leftW - fsTitleW - 16);
                 }
-                int halfW = (leftW - 44) / 2;
                 int titleH = (_lblFsLeftTitle != null) ? Math.Max(22, MeasureTextSize(_lblFsLeftTitle.Text, _lblFsLeftTitle.Font).Height + 2) : 22;
-                int descTop = 46 + titleH + 4;
-                int descW = Math.Max(120, halfW - 4);
+                int descTop = 46 + titleH + 6;
+                int descW = Math.Max(200, leftW - 32);
                 int fsH = (_lblFsPersist != null)
                     ? TextRenderer.MeasureText(string.IsNullOrEmpty(_lblFsPersist.Text) ? "两行占位文本\n第二行占位文本" : _lblFsPersist.Text,
                         _lblFsPersist.Font, new Size(descW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6
-                    : 36;
-                int k16H = (_lbl16kPersist != null)
-                    ? TextRenderer.MeasureText(string.IsNullOrEmpty(_lbl16kPersist.Text) ? "两行占位文本\n第二行占位文本" : _lbl16kPersist.Text,
-                        _lbl16kPersist.Font, new Size(descW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 6
-                    : 36;
-                int persistH = Math.Max((int)Math.Ceiling(36f * scale), Math.Max(fsH, k16H));
+                    : 38;
+                int persistH = Math.Max((int)Math.Ceiling(38f * scale), fsH);
                 _cardFrameSync.Height = descTop + persistH + 10;
 
-                if (_lblFsLeftTitle != null) { _lblFsLeftTitle.Location = new Point(16, 46); _lblFsLeftTitle.Width = Math.Max(100, halfW - 52); }
-                if (_tglFrameSync != null) _tglFrameSync.Location = new Point(16 + halfW - 46, 44);
+                if (_lblFsLeftTitle != null) { _lblFsLeftTitle.Location = new Point(16, 46); _lblFsLeftTitle.Width = Math.Max(160, leftW - 96); }
+                if (_tglFrameSync != null) _tglFrameSync.Location = new Point(leftW - 64, 44);
                 if (_lblFsPersist != null) { _lblFsPersist.Location = new Point(16, descTop); _lblFsPersist.Size = new Size(descW, persistH); }
-                if (_fsSepLine != null) { _fsSepLine.Location = new Point(16 + halfW + 6, 44); _fsSepLine.Height = _cardFrameSync.Height - 54; }
-                int rx = 16 + halfW + 18;
-                if (_lblFsRightTitle != null) { _lblFsRightTitle.Location = new Point(rx, 46); _lblFsRightTitle.Width = Math.Max(100, halfW - 52); }
-                if (_lbl16kPersist != null) { _lbl16kPersist.Location = new Point(rx, descTop); _lbl16kPersist.Size = new Size(descW, persistH); }
-                if (_tglOc16k != null) _tglOc16k.Location = new Point(leftW - 60, 44);
+                if (_fsSepLine != null) _fsSepLine.Visible = false;
+                if (_lblFsRightTitle != null) _lblFsRightTitle.Visible = false;
+                if (_lbl16kPersist != null) _lbl16kPersist.Visible = false;
+                if (_tglOc16k != null) _tglOc16k.Visible = false;
                 if (_cardFrameSync.Visible) leftY = _cardFrameSync.Bottom + 14;
             }
 
@@ -629,19 +597,16 @@ namespace ViperConfig4
         void ApplyExpertModeVisibility()
         {
             bool exp = _expertMode;
-            if (_pnlExpertFpsBlock != null) _pnlExpertFpsBlock.Visible = exp;
-            if (_cardFreqHub != null)
-            {
-                _cardFreqHub.Height = exp ? 156 : 104;
-            }
+            if (_pnlExpertFpsBlock != null) _pnlExpertFpsBlock.Visible = false;
             if (_cardFrameSync != null)
             {
-                _cardFrameSync.Visible = exp;
+                // 五档回报率 + 全档帧同步开关在标准/极客模式统一常驻显示
+                _cardFrameSync.Visible = true;
                 if (_cardFreqHub != null) _cardFrameSync.Top = _cardFreqHub.Bottom + 14;
             }
             if (_cardPresetHub != null)
             {
-                int anchorBottom = (exp && _cardFrameSync != null) ? _cardFrameSync.Bottom : (_cardFreqHub != null ? _cardFreqHub.Bottom : 120);
+                int anchorBottom = (_cardFrameSync != null) ? _cardFrameSync.Bottom : (_cardFreqHub != null ? _cardFreqHub.Bottom : 120);
                 _cardPresetHub.Top = anchorBottom + 14;
             }
             if (_btnToggleDev != null)
@@ -683,44 +648,50 @@ namespace ViperConfig4
             };
             _cardFreqHub.Controls.Add(_lblFpsCompare);
 
-            // 第 1 行：USB 轮询率（7 档 125Hz - 8KHz）
+            // 第 1 行：五档回报率（1K / 2K / 4K / 8K / 16K，其中 16K = 8K 回报率 + 16K 扫描）
             _lblUsbRateTitle = new Label
             {
-                Text = L("USB 回报率", "USB Polling"),
+                Text = L("回报率档位", "Polling Tier"),
                 Location = new Point(16, 54),
                 Size = new Size(80, 20),
                 ForeColor = UiTheme.Muted,
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold)
             };
             _cardFreqHub.Controls.Add(_lblUsbRateTitle);
-            int rLeft = 100, rGap = 5;
-            int rNormW = (LEFT_COL_W - rLeft - 16 - rGap * 6) / 7;
+            int rLeft = 100, rGap = 6;
+            int rNormW = (LEFT_COL_W - rLeft - 16 - rGap * 4) / 5;
             for (int i = 0; i < _rateVals.Length; i++)
             {
-                int hz = _rateVals[i];
+                int tierVal = _rateVals[i];
                 var b = new Button
                 {
-                    Text = (hz >= 1000 ? (hz / 1000) + "K" : hz.ToString()),
+                    Text = (tierVal / 1000) + "K",
                     Location = new Point(rLeft + i * (rNormW + rGap), 48),
-                    Size = new Size(rNormW, 32),
+                    Size = new Size(rNormW, 34),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
-                    Cursor = Cursors.Hand
+                    Font = new Font("Segoe UI", 9.1f, FontStyle.Bold),
+                    Cursor = Cursors.Hand,
+                    TabStop = true
                 };
+                if (tierVal == 16000)
+                    _tips.SetToolTip(b, L("8K 回报率 + 16K 传感器扫描（需 Livehook 固件）", "8K USB Polling + 16K Sensor Scan (Livehook FW required)"));
                 b.Click += (s, e) => {
-                    _selectedRate = hz;
+                    _selectedRate = tierVal;
                     HighlightRateButtons();
-                    bool canFps = _snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion);
-                    HighlightFpsButtons(canFps, _snap.Sensor.Valid ? _snap.Sensor.ActualSensorFps() : 0);
                     UpdateFrameSyncControlsState();
                     UpdateHeroKpi();
-                    int hwRateNow = _snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000;
-                    if (hz != hwRateNow)
+                    int hwTierNow = (_snap.PollingRateHz >= 8000 && _snap.Sensor != null && (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K))
+                        ? 16000
+                        : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+                    if (tierVal != hwTierNow)
                     {
+                        string tgtTxt = tierVal == 16000
+                            ? L("16K（8K 回报率 + 16K 扫描）", "16K (8K Polling + 16K Scan)")
+                            : (tierVal / 1000) + "K (" + tierVal + " Hz)";
                         SetStatus(string.Format(
-                            L("已选目标回报率 {0} Hz（尚未写入，点击右下角「应用」生效；当前鼠标硬件仍运行在 {1} Hz）",
-                              "Selected target {0} Hz (not applied yet — click Apply to write; hardware still at {1} Hz)"),
-                            hz, hwRateNow), UiTheme.Warn);
+                            L("已选目标档位 {0}（尚未写入，点击右下角「应用」或按 Ctrl+S 生效）",
+                              "Selected {0} (not applied yet — click Apply or press Ctrl+S)"),
+                            tgtTxt), UiTheme.Warn);
                     }
                     MarkDirty(true);
                 };
@@ -728,69 +699,37 @@ namespace ViperConfig4
                 _cardFreqHub.Controls.Add(b);
             }
 
-            // 第 2 行：独立传感器内部 FPS（专家模式显示）
-            _pnlExpertFpsBlock = new Panel
-            {
-                Location = new Point(0, 88),
-                Size = new Size(LEFT_COL_W, 60),
-                BackColor = Color.Transparent
-            };
-            _lblSensorFpsTitle = new Label
-            {
-                Text = L("传感器 FPS", "Sensor FPS"),
-                Location = new Point(16, 10),
-                Size = new Size(80, 20),
-                ForeColor = UiTheme.Muted,
-                Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold)
-            };
-            _pnlExpertFpsBlock.Controls.Add(_lblSensorFpsTitle);
-            string[] fpsTitles = {
-                "",
-                "2K · 500µs",
-                "4K · 250µs",
-                "8K · 125µs",
-                "16K · 62.5µs"
-            };
-            int gapF = 6;
-            int fbW = (LEFT_COL_W - rLeft - 16 - gapF * 3) / 4;
-            int[] order = new int[] { 1, 2, 3, 4 };
-            for (int pos = 0; pos < order.Length; pos++)
-            {
-                byte fm = (byte)order[pos];
-                int bx = rLeft + pos * (fbW + gapF);
-                var b = MakeMiniBtn(fpsTitles[fm], new Point(bx, 4), fbW);
-                b.Height = 30;
-                b.Font = new Font("Segoe UI", 8.3f, FontStyle.Bold);
-                b.Enabled = false;
-                b.Click += (s, e) => OnSensorFpsClick(fm);
-                _fpsBtns[fm] = b;
-                _pnlExpertFpsBlock.Controls.Add(b);
-            }
-            _fpsBtns[0] = null;
             _lblFpsHint = new Label
             {
-                Location = new Point(16, 39),
-                Size = new Size(LEFT_COL_W - 32, 16),
-                ForeColor = UiTheme.Dim,
-                Font = new Font("Microsoft YaHei UI", 7.6f),
-                Text = L("选好回报率点右下角「应用」；仅 8K 回报率下可选独立 8K/16K FPS（写入后请断电 5 秒以上重启后生效）。", "Click Apply for polling rate; independent 8K/16K FPS is 8K-only (power-cycle OFF 5+ seconds to take effect).")
+                Location = new Point(16, 90),
+                Size = new Size(LEFT_COL_W - 32, 20),
+                ForeColor = UiTheme.Cyan,
+                Font = new Font("Microsoft YaHei UI", 7.8f),
+                Text = L("16K 档 = 8K 回报率 + 16K 传感器扫描；五档均可在下方自由开关「帧同步」（点击「应用」写入板载，切换异步/16K 需断电 ≥5 秒重启生效）。",
+                         "16K tier = 8K USB Polling + 16K Sensor Scan; all 5 tiers support free Frame Sync ON/OFF below (click Apply; power-cycle OFF 5+s for async/16K).")
             };
-            _pnlExpertFpsBlock.Controls.Add(_lblFpsHint);
+            _cardFreqHub.Controls.Add(_lblFpsHint);
+
+            // 隐藏旧版独立 FPS 按钮行（已统一收口到五档回报率，防止低回报率误开独立高 FPS 突跳）
+            _pnlExpertFpsBlock = new Panel { Visible = false, Size = new Size(1, 1) };
+            _lblSensorFpsTitle = new Label { Visible = false };
+            for (int pos = 1; pos <= 4; pos++) _fpsBtns[pos] = null;
+            _fpsBtns[0] = null;
             _cardFreqHub.Controls.Add(_pnlExpertFpsBlock);
             p.Controls.Add(_cardFreqHub);
 
-            // --- 左栏 Card 2：帧同步与 16K 高频开关（专家模式显示） ---
+            // --- 左栏 Card 2：硬件帧同步开关（五档通用，v1.13.00+ 全五档自由开关） ---
             _cardFrameSync = new CardPanel
             {
-                Location = new Point(0, 170),
+                Location = new Point(0, 140),
                 Size = new Size(LEFT_COL_W, 108),
-                CardTitle = L("帧同步与 16K 高频扫描", "Frame Sync & 16K High-Freq"),
+                CardTitle = L("硬件帧同步 (Frame Sync)", "Hardware Frame Sync"),
                 CardSubtitle = ""
             };
             _lblSensorMode = new Label
             {
-                Location = new Point(236, 12),
-                Size = new Size(LEFT_COL_W - 252, 20),
+                Location = new Point(220, 12),
+                Size = new Size(LEFT_COL_W - 236, 20),
                 Font = new Font("Microsoft YaHei UI", 8.2f, FontStyle.Bold),
                 ForeColor = UiTheme.Accent,
                 TextAlign = ContentAlignment.MiddleRight,
@@ -798,12 +737,11 @@ namespace ViperConfig4
             };
             _cardFrameSync.Controls.Add(_lblSensorMode);
 
-            int halfW = (LEFT_COL_W - 44) / 2;
             _lblFsLeftTitle = new Label
             {
-                Text = L("硬件帧同步 (Frame Sync)", "Frame Sync"),
+                Text = L("帧同步开关（开启 = 硬件锁相稳定 · 关闭 = 异步直出）", "Frame Sync (ON = Hardware Lock · OFF = Async)"),
                 Location = new Point(16, 46),
-                Size = new Size(halfW - 52, 22),
+                Size = new Size(LEFT_COL_W - 96, 22),
                 AutoEllipsis = true,
                 ForeColor = UiTheme.Text,
                 Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
@@ -812,39 +750,20 @@ namespace ViperConfig4
             _lblFsPersist = new Label
             {
                 Text = "",
-                Location = new Point(16, 68),
-                Size = new Size(halfW - 4, 34),
+                Location = new Point(16, 72),
+                Size = new Size(LEFT_COL_W - 32, 36),
                 ForeColor = UiTheme.Muted,
-                Font = new Font("Microsoft YaHei UI", 7.6f)
+                Font = new Font("Microsoft YaHei UI", 7.8f)
             };
-            _tglFrameSync = new ToggleSwitch { Location = new Point(16 + halfW - 46, 44), OnColor = UiTheme.Accent, Enabled = false };
+            _tglFrameSync = new ToggleSwitch { Location = new Point(LEFT_COL_W - 64, 44), OnColor = UiTheme.Accent, Enabled = false, TabStop = true };
             _tglFrameSync.CheckedChanged += (s, e) => { if (!_loadingUi) OnFrameSyncOr16KToggled(); };
 
-            _fsSepLine = new Panel { Location = new Point(16 + halfW + 6, 44), Size = new Size(1, 52), BackColor = UiTheme.Border };
-            _cardFrameSync.Controls.Add(_fsSepLine);
-
-            int rx = 16 + halfW + 18;
-            _lblFsRightTitle = new Label
-            {
-                Text = L("16K 高频扫描 (OC 16K)", "16K High-Freq"),
-                Location = new Point(rx, 46),
-                Size = new Size(halfW - 52, 22),
-                AutoEllipsis = true,
-                ForeColor = UiTheme.Text,
-                Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold)
-            };
-            _cardFrameSync.Controls.Add(_lblFsRightTitle);
-            _lbl16kPersist = new Label
-            {
-                Text = "",
-                Location = new Point(rx, 68),
-                Size = new Size(halfW - 4, 34),
-                ForeColor = UiTheme.Cyan,
-                Font = new Font("Microsoft YaHei UI", 7.6f)
-            };
-            _tglOc16k = new ToggleSwitch { Location = new Point(LEFT_COL_W - 60, 44), OnColor = UiTheme.Cyan, Enabled = false };
-            _tglOc16k.CheckedChanged += (s, e) => { if (!_loadingUi) OnFrameSyncOr16KToggled(); };
-            _cardFrameSync.Controls.AddRange(new Control[] { _lblFsPersist, _tglFrameSync, _lbl16kPersist, _tglOc16k });
+            // 兼容保留旧字段（已并入五档回报率的 16K 档，界面隐藏避免重复入口打架）
+            _fsSepLine = new Panel { Visible = false };
+            _lblFsRightTitle = new Label { Visible = false };
+            _lbl16kPersist = new Label { Visible = false };
+            _tglOc16k = new ToggleSwitch { Visible = false, Enabled = false, TabStop = false };
+            _cardFrameSync.Controls.AddRange(new Control[] { _lblFsPersist, _tglFrameSync, _fsSepLine, _lblFsRightTitle, _lbl16kPersist, _tglOc16k });
             p.Controls.Add(_cardFrameSync);
 
             // --- 左栏 Card 3：4 档一键手感组合预设（2×2 宽敞卡片网格） ---
@@ -1218,8 +1137,8 @@ namespace ViperConfig4
                 ForeColor = UiTheme.Warn,
                 Font = new Font("Microsoft YaHei UI", 8.1f),
                 Text = L(
-                    "安全提示：在「性能」页 8K 下可同时关闭帧同步并开启 16K（即 16K 异步），改完须拔线断电 ≥5 秒生效。若个别环境出现异常/光标不动，单靠断电无法清除持久槽，请用键盘或备用鼠标重新打开帧同步/关 16K，或在「固件」页点「清空板载高级设置」后再断电 ≥5 秒，或运行原厂回滚包恢复。",
-                    "Safety: At 8K in Perf tab, turning Frame Sync OFF + 16K ON enables 16K Async (power-cycle OFF 5+s to apply). If the sensor freezes, power-cycling alone will NOT clear Flash — use keyboard/backup mouse to turn it OFF, click 'Clear Adv. Settings' in FW tab + power-cycle 5+s, or run StockRollback.")
+                    "安全与自救：v1.13.00 固件支持 1K/2K/4K/8K/16K 全五档自由开关帧同步（切换后请拔线断电 ≥5 秒生效；充电/低电 Mode E 下可能暂回原厂帧同步）。如遇光标异常或卡死，单靠断电无法清槽：可直接按快捷键 Ctrl+Shift+R 一键清空 8B 持久槽、用键盘 Tab+回车 切换帧同步开关，或在命令行执行 ViperConfig4.exe --clear-persist 后断电 ≥5 秒恢复！",
+                    "Safety & Recovery: FW v1.13.00 supports Frame Sync ON/OFF across all 5 tiers (power-cycle OFF 5+s to apply; charging/low-battery Mode E may revert temporarily). If frozen, power-cycling alone will NOT clear Flash: press Ctrl+Shift+R to emergency-clear the 8B slot, use Tab+Space/Enter on toggles, or run 'ViperConfig4.exe --clear-persist' then power-cycle 5+s.")
             };
 
             _cardLiveCheck.Controls.AddRange(new Control[] { _btnReadLiveRegs, _btnCopyLiveRegs, _lblLiveRegsCol, _lblPersistRegsCol, _lblAsyncSafetyHint });

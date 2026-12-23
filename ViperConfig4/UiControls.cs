@@ -796,7 +796,9 @@ namespace ViperConfig4
         public ToggleSwitch()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
-                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
+                     ControlStyles.Selectable, true);
+            TabStop = true;
             Size = new Size(44, 22);
             Cursor = Cursors.Hand;
             _anim = new Timer { Interval = 16 };
@@ -811,11 +813,30 @@ namespace ViperConfig4
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override void OnClick(EventArgs e)
         {
             if (!Enabled) return;
+            Focus();
             Checked = !Checked;
             base.OnClick(e);
+        }
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if (keyData == Keys.Space || keyData == Keys.Enter) return true;
+            return base.IsInputKey(keyData);
+        }
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            if (Enabled && (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter))
+            {
+                Checked = !Checked;
+                e.Handled = true;
+                e.SuppressKeyPress = true;
+                return;
+            }
+            base.OnKeyDown(e);
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -840,9 +861,9 @@ namespace ViperConfig4
                 gp.CloseFigure();
                 using (var br = new SolidBrush(Color.FromArgb(r, gr, b)))
                     g.FillPath(br, gp);
-                if (_hover && Enabled)
+                if ((_hover || Focused) && Enabled)
                 {
-                    using (var pen = new Pen(Color.FromArgb(110, Color.White), 1f))
+                    using (var pen = new Pen(Focused ? Color.White : Color.FromArgb(110, Color.White), Focused ? 1.8f : 1f))
                         g.DrawPath(pen, gp);
                 }
             }
