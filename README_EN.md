@@ -12,7 +12,7 @@
 
 Source code for a **zero-dependency, Synapse-free** open-source configuration tool and onboard Flash-persistent firmware patch builder engineered exclusively for the **Razer Viper V4 Pro (Focus Pro 50K Gen-3 optical sensor)**.
 
-> **Current Version**: **Unified Driver & Firmware `v1.13.00` (byte-exact stock rollback `v1.13.99`).** Includes all borderless dark-UI and narrow-window/high-DPI fixes from `v1.15.00`, splits **Polling Rate (`1000 / 2000 / 4000 / 8000 Hz`)** and **Sensor Refresh (`Follow Polling / 16K`)** into two clean rows, unlocks **all-tier Frame Sync ON/OFF (including official 16K Async)**, adds automatic firmware-upgrade 8B slot migration, triple keyboard/CLI freeze recovery, and live SPI register readback (see [CHANGELOG.md](CHANGELOG.md)).
+> **Current Version**: **Driver `v1.13.01` · Firmware `v1.13.00` (byte-exact stock rollback `v1.13.99`).** Includes all borderless dark-UI and narrow-window/high-DPI fixes from `v1.15.00`, splits **Polling Rate (`1000 / 2000 / 4000 / 8000 Hz`)** and **Sensor Refresh (`Follow Polling / 16K`, selectable across all `1000–8000 Hz` polling rates)** into two clean rows, unlocks **all-tier Frame Sync ON/OFF (including official 16K Async & low-polling 16K)**, adds automatic firmware-upgrade 8B slot migration, triple keyboard/CLI freeze recovery, and live SPI register readback (see [CHANGELOG.md](CHANGELOG.md)).
 
 > **Authors, Source-Only & License Policy**:  
 > - **Co-Authors**: Jointly developed and maintained by **`Qiye-Theideamaker`** and **`loannes`** for personal learning, research, and non-profit use only.  
@@ -86,8 +86,8 @@ Rather than a superficial UI wrapper, this project is built on deep static disas
 - **4-Preset Feel Switcher (Decoupled from Polling / Frame Sync)**:
   - **① V4P Stock Soft (40/32)**, **② V3P Classic Balanced (32/2)**, **③ Zero-Deadzone Crisp (0/2)**, **④ Zero-Damping Raw (0/0)**.
 - **Two-Row Polling & Sensor Refresh + All-Tier Frame Sync ON/OFF + Official 16K Async**:
-  - **Row 1 — Polling Rate**: `1000 / 2000 / 4000 / 8000 Hz`; **Row 2 — Sensor Refresh**: `Follow Polling / 16K` (`16K` runs 16,000 FPS sensor scan over 8000 Hz USB polling, selectable only at `8000 Hz` and auto-resetting to `Follow Polling` at lower rates to prevent cursor jumps);
-  - On firmware `v1.13.00`, **Frame Sync can be freely toggled ON (hardware phase lock) or OFF (async)** on every tier (`1000 / 2000 / 4000 / 8000 Hz` and `16K`, including **16K Async**); settings persist across sleep/wake and power cycles (power-cycle OFF ≥5 s after applying);
+  - **Row 1 — Polling Rate**: `1000 / 2000 / 4000 / 8000 Hz`; **Row 2 — Sensor Refresh**: `Follow Polling / 16K` (starting in driver `v1.13.01`, **`16K` 16,000 FPS sensor scan is selectable across all `1000 / 2000 / 4000 / 8000 Hz` polling rates**, sending the newest frame on each USB report using `v1.13.00` firmware with no reflash needed);
+  - On firmware `v1.13.00`, **Frame Sync can be freely toggled ON (hardware phase lock) or OFF (async)** on every tier (`1000 / 2000 / 4000 / 8000 Hz`, with or without `16K`, including **16K Async**); settings persist across sleep/wake and power cycles (power-cycle OFF ≥5 s after applying);
   - Sensor tab includes side-by-side **Read Live Registers (`op=2` live SPI vs `op=4` Flash slot)** verification shared with `ViperBlackboxLab`;
   - Automatic upgrade migration clears and cleanly rewrites the 8B persistent slot on firmware version changes; legacy `v1.09.00` firmware stays safely gated.
 - **Mode E, Synapse Warning & Triple Freeze Recovery**:
@@ -101,7 +101,7 @@ Rather than a superficial UI wrapper, this project is built on deep static disas
 ## Build & Usage
 
 ### A. Basic Offline Driver (No Flashing)
-1. Follow **[Build from Source](#build-from-source-windows-1011)** below on Windows 10/11 to compile `ViperConfig4.exe` (and `PatchBuilderV6.exe` if needed) locally;
+1. Follow **[Build from Source](#build-from-source-windows-1011)** below on Windows 10/11 to compile `ViperConfig4.exe` (and `PatchBuilderV7.exe` if needed) locally;
 2. Run your compiled binary to configure 8K polling, DPI, LOD, rotation angle, curves, and dongle LEDs (rename to `ViperConfig4_EN.exe` to force English on Chinese Windows).
 
 ### B. Build & Flash `v1.13.00` Persistent Firmware Locally (Unlocks All-Tier Frame Sync & 16K Async)
@@ -142,7 +142,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\build_tools.ps1
 
 ## ♡ Support & Sponsor (Prebuilt Package)
 
-The source code is freely available above for anyone willing to compile it locally. If you prefer to skip compiling and receive the author's prebuilt offline tool package (`ViperConfig4.exe`, `PatchBuilderV6.exe`, `ViperV4Lab.exe`, `v4hook.exe` — **no proprietary Razer firmware included**), you can obtain it via voluntary sponsorship on Xianyu (Goofish):
+The source code is freely available above for anyone willing to compile it locally. If you prefer to skip compiling and receive the author's prebuilt offline tool package (`ViperConfig4.exe`, `PatchBuilderV7.exe`, `ViperBlackboxLab.exe` — **no proprietary Razer firmware included**), you can obtain it via voluntary sponsorship on Xianyu (Goofish):
 
 - **Xianyu / Goofish Sponsorship**: [Support on Goofish](https://www.goofish.com/item?id=1107782778955)
 - **Author Profile (fallback if listing is temporarily out of stock)**: [Goofish Profile](https://www.goofish.com/personal?userId=2200686043983)

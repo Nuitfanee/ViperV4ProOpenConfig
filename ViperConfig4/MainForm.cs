@@ -2288,7 +2288,7 @@ namespace ViperConfig4
                 bool wantFsOff = _snap.HookActive && !_tglFrameSync.Checked;
                 if (want16k && (!_snap.HookActive || !_snap.Sensor.PersistSupported))
                 {
-                    SetStatus(L("⚠ 16K 档（8K 回报率 + 16K 扫描）需要刷入持久化 Livehook 固件（v1.13.00）。", "⚠ 16K tier requires persistent Livehook FW (v1.13.00)."), UiTheme.Err);
+                    SetStatus(L("⚠ 16K 传感器刷新率需要刷入持久化 Livehook 固件（v1.13.00）。", "⚠ 16K sensor refresh requires persistent Livehook FW (v1.13.00)."), UiTheme.Err);
                     return;
                 }
                 if (wantFsOff)

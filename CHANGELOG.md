@@ -4,6 +4,24 @@
 
 ---
 
+## [v1.13.01] - 2026-12-23（驱动 v1.13.01 · 兼容固件 v1.13.00 / 回滚包 v1.13.99，无需重刷 · 低回报率解锁 16K 传感器刷新率）
+
+> **仅驱动更新（无需重刷固件）**：本版本只更新驱动客户端为 **`v1.13.01`**，固件仍沿用 **`v1.13.00`**（原厂无损回滚包仍为 **`v1.13.99`**），不改动固件与 `PatchBuilderV7`。已刷 `v1.13.00` 固件的玩家直接替换 `ViperConfig4.exe` 即可使用。
+
+- **低回报率（`1000 / 2000 / 4000 Hz`）开放 `16K` 传感器刷新率**：
+  - 取消「`16K` 刷新率仅在 `8000 Hz` 下可选」的旧限制；现在在 `1000 / 2000 / 4000 / 8000 Hz` 任意回报率下均可选择 `16K` 传感器刷新率（切换回报率时自动保留已选的 `跟随回报率 / 16K` 状态）；
+  - 低回报率 + `16K` 复用 `v1.09` 独立传感器帧率通路（写持久槽 `fpsOverride=4 + oc16k`，`v1.13.00` 固件原生已支持）：传感器以 16000 帧/秒持续扫描，每次 USB 回报取最新一帧；
+  - 帧同步开关在 `1000 / 2000 / 4000 Hz + 16K` 组合下照常支持自由开启或关闭（低回报率 + `16K` 异步同样要求 `v1.13.00` 固件），应用后拔线断电 ≥ 5 秒重启生效。
+- **升级安全迁移检查放行合法组合**：
+  - `PlanFirmwareMigration` 明确放行用户主动选择的合法 `fpsOverride=4 + oc16k`（低回报率 + `16K`）持久槽组合，不再将其误判为历史残留而触发清槽；同时继续拦截旧版 `1.10–1.12` 遗留的其它异常 `fpsOverride` 组合。
+
+### English Changelog (Driver `v1.13.01` · Compatible with FW `v1.13.00` / Rollback `v1.13.99`, No Reflash Needed)
+
+- **16K Sensor Refresh Unlocked for `1000 / 2000 / 4000 Hz` Polling**: Removed the previous `8000 Hz`-only restriction on `16K` sensor refresh. Users can now pair `16K` sensor scan with `1000 / 2000 / 4000 / 8000 Hz` polling via the existing `v1.09` independent-FPS path (`fpsOverride=4 + oc16k`, already supported by `v1.13.00` firmware — no firmware reflash required), with Frame Sync ON/OFF remaining freely toggleable across these combinations.
+- **Upgrade Migration Allowlist**: `PlanFirmwareMigration` now explicitly allows the legitimate `fpsOverride=4 + oc16k` low-polling `16K` slot combination while continuing to guard against legacy `1.10–1.12` hazards.
+
+---
+
 ## [v1.13.00] - 2026-12-23（驱动与固件统一 v1.13.00 · 回滚包 v1.13.99 · 回报率与传感器刷新率分两行 + 全档帧同步自由开关 + 16K 异步正式上线）
 
 > **关于版本号的重要说明（为何驱动号由 v1.15.00 统一为 v1.13.00）**：

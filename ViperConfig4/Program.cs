@@ -280,10 +280,26 @@ namespace ViperConfig4
                     throw new Exception("1.09.90 must block 4K Frame Sync OFF");
                 if (ViperTransport.CanEnable16KAsync(8000, true, true, "1.09.00", zh, out rej))
                     throw new Exception("Legacy 1.09.00 must block 16K Async");
-                if (ErrorReporter.APP_VERSION != "v1.13.00" || ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
+                if (ErrorReporter.APP_VERSION != "v1.13.01" || ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
                     throw new Exception("Unexpected APP_VERSION: " + ErrorReporter.APP_VERSION);
 
-                // 升级安全迁移判定（1.12.02 -> 1.13.00 及低回报率 fpsOverride 残留）
+                // 6d-2. v1.13.01 低回报率 + 16K（fpsOverride=4 + oc16k）推导、门禁与升级迁移放行
+                var t4k16Lock = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x0D, PersistFpsOverride = 4 };
+                ViperTransport.PopulateTelemetryFromPersist(t4k16Lock, 4000, "1.13.00", false);
+                if (t4k16Lock.Reg24_40 != 0x41 || t4k16Lock.Reg24_41 != 0x10 || t4k16Lock.Reg24_46 != 0x80 || t4k16Lock.Reg6_57 != 0x64 || t4k16Lock.Reg6_53 != 0x02)
+                    throw new Exception("v1.13.01 @ 4000Hz + 16K (FS=ON) must derive 41 10 80 64 02");
+                var t4k16Async = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistFpsOverride = 4 };
+                ViperTransport.PopulateTelemetryFromPersist(t4k16Async, 4000, "1.13.00", false);
+                if (t4k16Async.Reg24_40 != 0x00 || t4k16Async.Reg24_41 != 0x10 || t4k16Async.Reg24_46 != 0x00 || t4k16Async.Reg6_57 != 0x64 || t4k16Async.Reg6_53 != 0x01 || !t4k16Async.Is16KAsyncActive)
+                    throw new Exception("v1.13.01 @ 4000Hz + 16K (FS=OFF) must derive 00 10 00 64 01");
+                if (!ViperTransport.CanDisableFrameSync(1000, true, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(2000, true, true, true, "1.13.00", zh, out rej) ||
+                    !ViperTransport.CanDisableFrameSync(4000, true, true, true, "1.13.00", zh, out rej))
+                    throw new Exception("v1.13.00 FW must allow low polling + 16K Frame Sync OFF: " + rej);
+                if (ViperTransport.CanDisableFrameSync(4000, true, true, true, "1.09.00", zh, out rej))
+                    throw new Exception("Legacy 1.09.00 must block low polling + 16K Frame Sync OFF");
+
+                // 升级安全迁移判定（1.12.02 -> 1.13.00、旧 fpsOverride=3 残留拦截，以及合法 fpsOverride=4+oc16k 放行）
                 var migSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 4000 };
                 migSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02, PersistFpsOverride = 3 };
                 var migVer = ViperTransport.PlanFirmwareMigration("1.12.02", "1.13.00", migSnap, zh);
@@ -292,6 +308,12 @@ namespace ViperConfig4
                 var migHaz = ViperTransport.PlanFirmwareMigration("", "1.13.00", migSnap, zh);
                 if (!migHaz.NeedCleanAndRewrite)
                     throw new Exception("Legacy fpsOverride/sub-8K 16K hazard must trigger migration clean");
+                var legalLow16Snap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 4000 };
+                legalLow16Snap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistFpsOverride = 4 };
+                if (ViperTransport.PlanFirmwareMigration("1.13.00", "1.13.00", legalLow16Snap, zh).NeedCleanAndRewrite)
+                    throw new Exception("Legal low-rate 16K (fpsOverride=4 + oc16k) must pass migration check");
+                if (ViperTransport.PlanFirmwareMigration("", "1.13.00", legalLow16Snap, zh).NeedCleanAndRewrite)
+                    throw new Exception("First-connect legal low-rate 16K (fpsOverride=4 + oc16k) must not trigger hazard clean");
                 var cleanSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 8000 };
                 cleanSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x18, PersistFpsOverride = 0 };
                 if (ViperTransport.PlanFirmwareMigration("1.13.00", "1.13.00", cleanSnap, zh).NeedCleanAndRewrite)
@@ -326,7 +348,7 @@ namespace ViperConfig4
                         throw new Exception("Diagnostic bundle missing RateFpsPair/SensorFps");
                 }
 
-                Console.WriteLine("SELFTEST PASS ({0})", zh ? "ZH" : "EN");
+                Console.WriteLine("SELFTEST PASS ({0}) | APP={1}", zh ? "ZH" : "EN", ErrorReporter.APP_VERSION);
                 return 0;
             }
             catch (Exception ex)
