@@ -4,20 +4,23 @@
 
 ---
 
-## [v1.13.00] - 2026-12-23（驱动与固件统一 v1.13.00 · 回滚包 v1.13.99 · 五档回报率 1K–16K + 全五档帧同步自由开关 + 三重卡死自救）
+## [v1.13.00] - 2026-12-23（驱动与固件统一 v1.13.00 · 回滚包 v1.13.99 · 回报率与传感器刷新率分两行 + 全档帧同步自由开关 + 16K 异步正式上线）
 
 > **关于版本号的重要说明（为何驱动号由 v1.15.00 统一为 v1.13.00）**：
 > - 从本版本起，**驱动与固件重新统一版本号为 `v1.13.00`**（固件 `v1.13.00` 严格高于 `v1.04.01` 原厂、`v1.09.00` 旧正式版、`v1.09.90` 实验版以及内部测试过的 `1.10–1.12`，全部支持一步直升；配套原厂无损回滚包为 `v1.13.99`）。
 > - `v1.13.00` 驱动**完整包含并超越此前纯 UI 版 `v1.15.00` 的全部功能与窄窗高 DPI 修复**；经代码审计，驱动内所有版本比较逻辑仅用于对比**鼠标硬件固件号**，绝不会因驱动号从 `v1.15.00` 对齐为 `v1.13.00` 而误判降级或检查更新报错，直接替换运行即可。
 > - 常规发布包不再附带旧版 `1.09.00` 回退包，由内嵌 100% 逐字节原厂镜像的 `v1.13.99_StockRollback.exe` 统一兜底。
 
-### 一、回报率五档重构 + 全五档自由开关「硬件帧同步」
+### 一、回报率与传感器刷新率分两行 + 全档自由开关「硬件帧同步」+ 16K 异步正式上线
 - **驱动界面（`ViperConfig4.exe` `v1.13.00`）**：
-  - 「性能」页回报率重构为清晰五档：**`1K` / `2K` / `4K` / `8K` / `16K`**，其中 **`16K` 档明确标注为「8K 回报率 + 16K 传感器扫描」**，彻底移除易误操作且会诱发低回报率突跳的独立 FPS 覆盖按钮行；
-  - 配备常驻单一 **「硬件帧同步 (Frame Sync)」** 开关，在 `v1.13.00` 固件下**全部五个档位（1K / 2K / 4K / 8K / 16K）均可自由选择开启（硬件锁相）或关闭（异步直出）**，彻底取消旧版「低于 8K 锁定帧同步」的限制与文案；
+  - 「性能」页拆分为清晰两行：
+    - 第一行 **「回报率」**：`1000 / 2000 / 4000 / 8000 Hz`（鼠标每秒给电脑发送数据的频率）；
+    - 第二行 **「传感器刷新率」**：`跟随回报率 / 16K`（`16K` 为传感器每秒扫描 16000 帧、回报率仍为 8000 Hz，仅在 `8000 Hz` 下可选；切到 `8000 Hz` 以外的回报率时自动回到「跟随回报率」，彻底避免低回报率配高刷新率导致的光标跳动）；
+  - 配备常驻单一 **「硬件帧同步 (Frame Sync)」** 开关，在 `v1.13.00` 固件下**每一档（`1000 / 2000 / 4000 / 8000 Hz` 与 `16K`）均可自由选择开启（硬件锁相）或关闭（异步直出）**，正式上线 **16K 异步（8000 Hz + 16K 刷新率 + 帧同步关）**，彻底取消旧版「低于 8K 锁定帧同步」的限制与文案；
+  - 界面整理：修复性能页卡片重叠、固定帧同步卡片与提示文字单行高度、隐藏重复寄存器状态文本，保留传感页「读回实时寄存器」并排核对；
   - 新旧固件分级混用保护：连旧固件 `v1.09.00` 时自动锁住 16K 异步与 1K/2K/4K 关帧同步并提示升级；连 `v1.09.90` 时放行 8K/16K 异步、锁住 1K/2K/4K 关帧同步；刷入 `v1.13.00` 固件后请配套使用 `v1.13.00` 驱动（避免旧版 `v1.09/v1.15` 驱动误读或覆写新标志位）。
 - **固件补丁（`PatchBuilderV7.cs` → `v1.13.00`，回滚包 `v1.13.99`）**：
-  - 放开 `1K / 2K / 4K / 8K / 16K` 全五档关帧同步掉电持久化：`apply_persistent_cfg` 在 `frameSyncOff (flags & 0x10)` 分支中严格核验 `(b24:40 == 0x41, b24:41, b6:57)` 配对表（Mode A `0x11/0x64`、Mode B `0x12/0x32`、Mode C `0x13/0x19`、Mode D `0x14/0x19`，天然排除 Mode E 低电 `0x0D`），保留各档原生分频与 `b6:57`，仅在 Mode A + `oc16k` 时写 `b24:41 = 0x10`，**休眠唤醒与断电重启均准确重放不掉回帧同步开**；
+  - 放开 `1000 / 2000 / 4000 / 8000 Hz` 与 `16K` 全部档位关帧同步掉电持久化：`apply_persistent_cfg` 在 `frameSyncOff (flags & 0x10)` 分支中严格核验 `(b24:40 == 0x41, b24:41, b6:57)` 配对表（Mode A `0x11/0x64`、Mode B `0x12/0x32`、Mode C `0x13/0x19`、Mode D `0x14/0x19`，天然排除 Mode E 低电 `0x0D`），保留各档原生分频与 `b6:57`，仅在 Mode A + `oc16k` 时写 `b24:41 = 0x10`，**休眠唤醒与断电重启均准确重放不掉回帧同步开**；
   - `op_persist_write` 清槽升级为**清零全 8 字节**（`0x04008BE4..0x04008BEB`）；
   - 坚守两条固件铁律：`dispatch_sensor_mode` 始终保证 `传感器 FPS ≥ USB Hz`、**绝不挂钩 Mode E 低电/充电态**；RISC-V 区间与 Bootloader `0` 字节改动。
 
@@ -40,8 +43,8 @@
 
 > **Version Alignment Notice**: Starting with `v1.13.00`, driver and firmware versions are unified again (firmware `1.13.00` upgrades cleanly from `1.04.01`, `1.09.00`, `1.09.90`, and internal `1.10–1.12` builds; rollback is `1.13.99`). The driver includes every dark-UI and narrow-window fix from `v1.15.00`; all internal version comparisons operate solely on mouse firmware versions, so adopting `v1.13.00` causes zero update-check or downgrade conflicts.
 
-- **5-Tier Polling (`1K / 2K / 4K / 8K / 16K`) + All-Tier Frame Sync Toggle**: `16K` is explicitly labeled **8K USB Polling + 16K Sensor Scan**; on firmware `v1.13.00`, Frame Sync can be freely toggled ON/OFF across all 5 tiers. Firmware `apply_persistent_cfg` verifies `(b24:40==0x41, b24:41, b6:57)` pairs for Mode A–D (`0x11/0x64`, `0x12/0x32`, `0x13/0x19`, `0x14/0x19`) so wake-from-sleep and cold reboots never revert to Frame Sync ON while keeping `Sensor FPS >= USB Hz` and leaving Mode E untouched.
-- **Upgrade Safety Migration**: Automatically clears and cleanly rewrites the 8B persistent slot on firmware version changes (or legacy `fpsOverride` / sub-8K `oc16k` hazards) while preserving feel settings.
+- **Two-Row Polling & Sensor Refresh (`1000–8000 Hz` + `Follow / 16K`) + All-Tier Frame Sync Toggle**: Polling rate (`1000 / 2000 / 4000 / 8000 Hz`) and sensor refresh (`Follow Polling / 16K`, with `16K` selectable only at `8000 Hz` and auto-resetting on lower polling rates) are cleanly split into two rows; on firmware `v1.13.00`, Frame Sync can be freely toggled ON/OFF across every tier including **16K Async**. Firmware `apply_persistent_cfg` verifies `(b24:40==0x41, b24:41, b6:57)` pairs for Mode A–D (`0x11/0x64`, `0x12/0x32`, `0x13/0x19`, `0x14/0x19`) so wake-from-sleep and cold reboots never revert to Frame Sync ON while keeping `Sensor FPS >= USB Hz` and leaving Mode E untouched.
+- **Upgrade Safety Migration & Issue #2 Fix**: Automatically clears and cleanly rewrites the 8B persistent slot on firmware version changes (or legacy `fpsOverride` / sub-8K `oc16k` hazards) while preserving feel settings; only writes LOD when actually modified to avoid 4000 Hz frame-drop spikes.
 - **Triple Freeze Recovery**: Global `Ctrl+Shift+R` emergency slot clear, keyboard `Tab` + `Space`/`Enter` support on custom `ToggleSwitch`, and headless CLI `ViperConfig4.exe --clear-persist` (always power-cycle OFF ≥5 s after clearing).
 - **Unified Live SPI Classification & Compatibility Notes**: Both `ViperConfig4` and `ViperBlackboxLab` share `ViperTransport.ClassifyLiveRegs` to identify all 10 locked/async states + Mode E. Charging/low-battery Mode E may temporarily revert to stock Frame Sync ON; do not modify settings in Razer Synapse after flashing (Synapse factory/profile resets `memcpy` overwrite the entire `Block_A102` including `+0x34..+0x3B`).
 
