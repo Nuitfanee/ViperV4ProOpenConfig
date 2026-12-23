@@ -5,6 +5,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?style=flat-square)
 ![Runtime](https://img.shields.io/badge/.NET-Framework%204.x%20(Zero%20Deps)-512BD4?style=flat-square)
 ![Device](https://img.shields.io/badge/Device-Razer%20Viper%20V4%20Pro%20(00E5%2F00E6)-44D62C?style=flat-square)
+![Authors](https://img.shields.io/badge/Authors-Qiye--Theideamaker%20%26%20loannes-0ea5e9?style=flat-square)
 ![License](https://img.shields.io/badge/License-Non--Commercial%20Only-red?style=flat-square)
 ![Non-Profit](https://img.shields.io/badge/Non--Profit-No%20Commercial%20%2F%20No%20Repost-critical?style=flat-square)
 [![Sponsor](https://img.shields.io/badge/Sponsor-%E2%99%A1%20Xianyu%20%2F%20Prebuilt-ea4aaa?style=flat-square)](#-support--sponsor-prebuilt-package)
@@ -13,10 +14,11 @@ Source code for a **zero-dependency, Synapse-free** open-source configuration to
 
 > **Current Version**: **Unified Driver & Firmware `v1.13.00` (byte-exact stock rollback `v1.13.99`).** Includes all borderless dark-UI and narrow-window/high-DPI fixes from `v1.15.00`, splits **Polling Rate (`1000 / 2000 / 4000 / 8000 Hz`)** and **Sensor Refresh (`Follow Polling / 16K`)** into two clean rows, unlocks **all-tier Frame Sync ON/OFF (including official 16K Async)**, adds automatic firmware-upgrade 8B slot migration, triple keyboard/CLI freeze recovery, and live SPI register readback (see [CHANGELOG.md](CHANGELOG.md)).
 
-> **Source-Only & License Policy**:  
-> - **Strictly Non-Profit · No Commercial Use · No Reposting**: Created by **Qiye-Theideamaker** for personal learning, research, and non-profit use only. Any commercial use, resale, paid flashing/tuning service, paywalled distribution, or bundling is **strictly prohibited**. Unauthorized reposting, mirroring, or re-uploading of unmodified files to other platforms is also **prohibited** (please link directly to this repository).  
-> - **Derivative Works Permitted (Attribution + Non-Commercial)**: You may modify and create derivative works ONLY if you **clearly credit the original author (`Qiye-Theideamaker`) and link back to this repository**, and **all derivative works MUST remain strictly non-commercial**. See [LICENSE](LICENSE).  
-> - **Source-Only (Build Yourself)**: This repository publishes **source code and technical documentation only**, intended for users comfortable building from source. **No precompiled `.exe` binaries, one-click installers, GitHub Releases, or Razer firmware files are provided here.** If you prefer a ready-to-use prebuilt package of the author's tools without compiling, you may obtain it via [voluntary sponsorship on Xianyu/Goofish](#-support--sponsor-prebuilt-package).
+> **Authors, Source-Only & License Policy**:  
+> - **Co-Authors**: Jointly developed and maintained by **`Qiye-Theideamaker`** and **`loannes`** for personal learning, research, and non-profit use only.  
+> - **Strictly Non-Profit · No Commercial Use · No Reposting**: Any commercial use, resale, paid flashing/tuning service, paywalled distribution, or bundling is **strictly prohibited**. Unauthorized reposting, mirroring, or re-uploading of unmodified files to other platforms is also **prohibited** (please link directly to this repository).  
+> - **Derivative Works Permitted (Attribution + Non-Commercial)**: You may modify and create derivative works ONLY if you **clearly credit the original authors (`Qiye-Theideamaker` & `loannes`) and link back to this repository**, and **all derivative works MUST remain strictly non-commercial**. See [LICENSE](LICENSE).  
+> - **Source-Only (Build Yourself)**: This repository publishes **source code and technical documentation only**, intended for users comfortable building from source. **No precompiled `.exe` binaries, one-click installers, GitHub Release asset downloads, or Razer firmware files are provided here.** If you prefer a ready-to-use prebuilt package of the authors' tools without compiling, you may obtain it via [voluntary sponsorship on Xianyu/Goofish](#-support--sponsor-prebuilt-package).
 
 > **Why this project?**
 > 1. **Zero bloatware**: Lightweight single native Windows executable once compiled — no background services, no cloud login, no Synapse required;
@@ -26,15 +28,48 @@ Source code for a **zero-dependency, Synapse-free** open-source configuration to
 
 ---
 
-## Screenshots (English Client)
+## Key Technical Breakthroughs
 
-| Performance (8K Polling / 50K DPI / 26-Level LOD / 3-LED Dongle) | Sensor & 8K (4-Mode 1-Click Presets + Flash Persistence) |
-| :---: | :---: |
-| ![Performance](docs/images/ui_perf_en.png) | ![Sensor & 8K](docs/images/ui_sensor_en.png) |
+Rather than a superficial UI wrapper, this project is built on deep static disassembly of the **Razer Viper V4 Pro** firmware (ARM Cortex-M + RISC-V) and real-hardware black-box validation of the **Focus Pro 50K Gen-3** sensor (`PID 0x5A`):
 
-| 8000 Hz Microsecond Timing & Jitter Lab | Firmware Manager & 1-Click Stock Rollback |
-| :---: | :---: |
-| ![8K Lab](docs/images/ui_lab_en.png) | ![Firmware](docs/images/ui_firmware_en.png) |
+1. **Complete Reverse-Engineering of Gen-3 Five-Tier Hardware Frame Sync**
+   - Disassembly-verified that stock V4 Pro firmware runs full 40-pulse microsecond phase-lock training across all five modes (`Mode A–E`: `125 / 250 / 500 / 1000 µs`), mapping the exact `b24:40 / b24:41 / b24:46 / b6:57 / b6:53` and `b7:40` commit sequence.
+2. **Official "16K Async" & All-Tier (`1000–8000 Hz + 16K`) Frame Sync Toggle with Flash Persistence**
+   - Stock software neither exposes 16K sensor scanning nor lets users toggle Frame Sync per polling rate;
+   - An **820-byte Thumb-2 ARM Livehook patch** verifies exact Mode A–D `(b24:40==0x41, b24:41, b6:57)` pairs (`11/64`, `12/32`, `13/19`, `14/19`) to unlock **free Frame Sync ON/OFF at every polling tier** plus **16K Async (`8000 Hz` polling + `16,000 FPS` async scan)** that reliably persists across sleep/wake and cold reboots;
+   - Strictly enforces three safety invariants: **`Sensor FPS >= USB Polling Rate`**, **Mode E untouched** (preventing charge/unplug stalls), and **0 bytes modified in RISC-V core or Bootloader**.
+3. **Zero-Intrusion Onboard Flash Persistence via CRC16-Protected `Block_A102`**
+   - Reuses the firmware-audited zero-reference 8-byte slot at `Block_A102 +0x34..+0x3B` with native Flash save & CRC16 checksum — surviving power cycles, wireless switching, and PC swaps with zero background software, backed by a byte-exact stock `v1.04.01` rollback, automatic upgrade slot migration, and triple keyboard/CLI recovery (`Ctrl+Shift+R`, `Tab+Space`, `--clear-persist`).
+4. **Native 1-DPI Tuning, Zero-Residency Driver & Open Black-Box Lab (`ViperBlackboxLab`)**
+   - Unlocks native `100–50,000` **1-DPI stepping**, crisp deadzone/landing tuning, Synapse `.xml` macro import, sensitivity matching, live SPI (`op=2`) vs Flash slot (`op=4`) side-by-side readback, `0.0%` idle CPU / 0 handles / 0 timers, and a companion microsecond jump/jitter bench (`ViperBlackboxLab`) sharing the exact same register classifier.
+
+---
+
+## Screenshots (`v1.13.00` Live Preview)
+
+### Main Performance View (Two-Row Polling & Sensor Refresh · All-Tier Frame Sync · 4 Feel Presets · 1-DPI · 26-Level Asymmetric LOD)
+
+![ViperConfig 4 v1.13.00 Main Interface](docs/images/ui_v113_perf.png)
+
+<details>
+<summary>Expand additional page previews (Sensor / 8K Timing Lab / Firmware Manager)</summary>
+
+| Sensor Tuning (v1.13.00 adds Live SPI vs Flash check) | 8000 Hz Microsecond Timing & Jitter Lab | Firmware Manager & 1-Click Stock Rollback |
+| :---: | :---: | :---: |
+| ![Sensor & 8K](docs/images/ui_sensor_en.png) | ![8K Lab](docs/images/ui_lab_en.png) | ![Firmware](docs/images/ui_firmware_en.png) |
+
+*(Note: The 3 collapsed previews are earlier reference captures; all 7 pages in `v1.13.00` share the new borderless dark UI shown in the top hero screenshot.)*
+
+</details>
+
+---
+
+## Authors & Maintainers
+
+| Co-Author | Focus & Contributions |
+| :--- | :--- |
+| **`Qiye-Theideamaker`** | Project Creator · Overall architecture, firmware reverse engineering, ARM Thumb-2 Livehook persistent patch, sensor tuning & core driver design |
+| **`loannes`** | Co-Author · Real-hardware Windows validation & full test matrix, black-box lab verification, `v1.13.00` UI layout overhaul & narrow-window / high-DPI refinement |
 
 ---
 
@@ -120,7 +155,7 @@ The source code is freely available above for anyone willing to compile it local
 
 - This is a **strictly non-profit, non-commercial** community research project governed by [LICENSE](LICENSE) (Non-Commercial, No-Repost, Attribution-Required License);
 - **No Commercial Use & No Reposting**: Selling, reselling, paid flashing/tuning services, commercial bundling, or unauthorized reposting/mirroring without explicit written permission is strictly prohibited;
-- **Derivative Works**: Permitted **only** with prominent attribution to **`Qiye-Theideamaker`** and `https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig`, and derivative outputs **must remain non-commercial**.
+- **Derivative Works**: Permitted **only** with prominent attribution to **`Qiye-Theideamaker`**, **`loannes`**, and `https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig`, and derivative outputs **must remain non-commercial**.
 
 ---
 
