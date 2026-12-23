@@ -1,4 +1,4 @@
-// ============================================================================
+﻿// ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
@@ -762,8 +762,11 @@ namespace ViperConfig4
             {
                 if (pollingHz != 8000)
                 {
-                    rejectReason = zh ? "16K 异步仅在 16K 档（8K 回报率 + 16K 扫描）下可用。" : "16K Async requires the 16K mode (8K polling + 16K scan).";
+                    if (!IsAllRateAsyncFirmware(fwVer))
+                {
+                    rejectReason = zh ? "低回报率 + 16K 关帧同步需要 v1.13.00 固件。" : "Low polling + 16K with Frame Sync OFF requires FW v1.13.00.";
                     return false;
+                }
                 }
                 if (!Is16KAsyncFirmware(fwVer))
                 {
@@ -807,7 +810,9 @@ namespace ViperConfig4
                 return plan;
 
             bool verChanged = !string.IsNullOrEmpty(lastSeenFw) && FirmwareManager.CompareVersion(lastSeenFw, curFw) != 0;
-            bool hasLegacyHazard = snap.Sensor.PersistActive && (
+            // 合法组合：低回报率 + 16K（fpsOverride=4 + oc16k），由用户在「传感器刷新率」行主动选择
+            bool legalLow16 = snap.Sensor.PersistFpsOverride == 4 && snap.Sensor.PersistOc16K;
+            bool hasLegacyHazard = snap.Sensor.PersistActive && !legalLow16 && (
                 snap.Sensor.PersistFpsOverride != 0 ||
                 (snap.PollingRateHz > 0 && snap.PollingRateHz < 8000 && snap.Sensor.PersistOc16K));
 
@@ -1234,12 +1239,13 @@ namespace ViperConfig4
         }
 
         // 独立切换帧同步与 16K（v1.13.00+ 全五档 1K/2K/4K/8K/16K 自由开关帧同步；旧固件保持分级门禁）
-        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000, bool supports16KAsync = false)
+        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000, bool supports16KAsync = false, byte fpsOverride = 0)
         {
             detail = "";
             if (!frameSyncOn && !supports16KAsync) oc16k = false;
-            if (curPollingHz < 8000) oc16k = false;
-            int effectiveHz = oc16k ? 8000 : (curPollingHz > 0 ? curPollingHz : 8000);
+            bool low16 = oc16k && curPollingHz > 0 && curPollingHz < 8000 && fpsOverride == 4;
+            if (curPollingHz < 8000 && !low16) oc16k = false;
+            int effectiveHz = (oc16k && !low16) ? 8000 : (curPollingHz > 0 ? curPollingHz : 8000);
             bool ok = true;
             bool disRest = cur.Valid ? cur.DisableRest : true;
             bool angSnap = cur.Valid && cur.AngleSnapping == 1;
@@ -1247,7 +1253,7 @@ namespace ViperConfig4
             byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
             byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
             byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
-            byte safeFpsOv = 0; // v1.13.00 统一由五档回报率控制，清零多余 fpsOverride 防低回报率突跳
+            byte safeFpsOv = low16 ? (byte)4 : (byte)0; // 仅「低回报率 + 16K」保留 fpsOverride=4，其余清零
 
             if (frameSyncOn)
             {
@@ -1268,6 +1274,18 @@ namespace ViperConfig4
                     detail = (zh ? "帧同步已开 · 16K 扫描（8K 回报率）已激活" : "Frame Sync ON · 16K Scan (8K Polling) Active") + tail;
                 else
                     detail = string.Format(zh ? "帧同步已开启（{0} 锁相）" : "Frame Sync ON ({0} Lock)", effectiveHz >= 1000 ? (effectiveHz / 1000) + "K" : effectiveHz + "Hz") + tail;
+                if (low16)
+                    detail = string.Format(zh ? "{0} Hz + 16K 刷新率（帧同步开）已写入板载，请拔线断电 ≥5 秒重启生效" : "{0} Hz + 16K refresh (Frame Sync ON) saved — power-cycle OFF 5+s", curPollingHz);
+            }
+            else if (low16 && supports16KAsync)
+            {
+                if (cur.PersistSupported)
+                    ok &= WritePersistentSensor16KAsync(disRest, angSnap, downsh, dz, landA, landB, 4);
+                else
+                    ok = false;
+                detail = ok
+                    ? string.Format(zh ? "{0} Hz + 16K 异步已写入板载，请拔线断电 ≥5 秒重启生效" : "{0} Hz + 16K Async saved — power-cycle OFF 5+s", curPollingHz)
+                    : (zh ? "写入失败，请唤醒鼠标后重试。" : "Write failed.");
             }
             else if (oc16k && supports16KAsync)
             {
@@ -1285,7 +1303,7 @@ namespace ViperConfig4
                 {
                     // op=3 写持久槽同时会由固件内部 apply_persistent_cfg 按真实 (b24:41, b6:57) 安全执行，
                     // 绝不再从驱动侧盲写硬编码 b24:41=0x11，确保 4K/2K/1K 异步分频不被破坏！
-                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, false, true, safeFpsOv);
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, low16, true, safeFpsOv);
                 }
                 else if (effectiveHz >= 8000)
                 {
@@ -1635,7 +1653,7 @@ namespace ViperConfig4
 
             if (effFps >= 8000)
             {
-                if (fsOff && oc16k && allow16KAsync && pollingHz >= 8000)
+                if (fsOff && oc16k && allow16KAsync && (pollingHz >= 8000 || t.PersistFpsOverride == 4))
                 {
                     t.Reg24_40 = 0x00; t.Reg24_41 = 0x10; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
                 }
@@ -1643,7 +1661,7 @@ namespace ViperConfig4
                 {
                     t.Reg24_40 = 0x00; t.Reg24_41 = 0x11; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
                 }
-                else if (oc16k && pollingHz >= 8000)
+                else if (oc16k && (pollingHz >= 8000 || t.PersistFpsOverride == 4))
                 {
                     t.Reg24_40 = 0x41; t.Reg24_41 = 0x10; t.Reg24_46 = 0x80; t.Reg6_53 = 0x02; t.Reg6_57 = 0x64;
                 }

@@ -685,7 +685,10 @@ namespace ViperConfig4
                 };
                 b.Click += (s, e) => {
                     // 切到 8000 Hz 时保留已选的 16K 刷新率；切到其它回报率时刷新率自动回到跟随
-                    int next = (hz == 8000 && _selectedRate == 16000) ? 16000 : hz;
+                    // 切换回报率时保留已选的传感器刷新率（跟随 / 16K）
+                    bool keep16 = SelectedWants16K();
+                    _scan16kLow = keep16 && hz < 8000;
+                    int next = (hz == 8000 && keep16) ? 16000 : hz;
                     OnTierPicked(next);
                 };
                 _rateBtns[i] = b;
@@ -717,16 +720,12 @@ namespace ViperConfig4
                     TabStop = true
                 };
                 if (idx == 1)
-                    _tips.SetToolTip(b, L("传感器以 16000 帧/秒扫描，回报率保持 8000 Hz。仅 8000 Hz 下可选。",
-                                          "Sensor scans at 16000 FPS while polling stays at 8000 Hz. 8000 Hz only."));
+                    _tips.SetToolTip(b, L("传感器以 16000 帧/秒扫描，回报率不变，每次回报取最新一帧。",
+                                          "Sensor scans at 16000 FPS; polling rate unchanged, each report sends the newest frame."));
                 b.Click += (s, e) => {
-                    if (idx == 0) { OnTierPicked(SelectedUsbHz()); return; }
-                    if (SelectedUsbHz() != 8000)
-                    {
-                        SetStatus(L("16K 刷新率只能在 8000 Hz 回报率下使用，请先把回报率选到 8000 Hz。",
-                                    "16K refresh needs 8000 Hz polling. Select 8000 Hz first."), UiTheme.Warn);
-                        return;
-                    }
+                    if (idx == 0) { _scan16kLow = false; OnTierPicked(SelectedUsbHz()); return; }
+                    int usbNow = SelectedUsbHz();
+                    if (usbNow < 8000) { _scan16kLow = true; OnTierPicked(usbNow); return; }
                     OnTierPicked(16000);
                 };
                 _scanBtns[i] = b;

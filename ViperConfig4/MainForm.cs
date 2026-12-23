@@ -88,7 +88,10 @@ namespace ViperConfig4
         int _selectedRate = 8000; // 1000/2000/4000/8000 或 16000 (8K 回报率 + 16K 扫描)
         string _lastLiveModeShort = "";
         int SelectedUsbHz() { return _selectedRate >= 16000 ? 8000 : (_selectedRate > 0 ? _selectedRate : 1000); }
-        bool SelectedWants16K() { return _selectedRate == 16000; }
+        bool _scan16kLow = false; // 1000/2000/4000 Hz 回报率 + 16K 传感器刷新率（复用 1.09 独立传感器帧率通路：fpsOverride=4 + oc16k）
+        bool SelectedWants16K() { return _selectedRate == 16000 || (_scan16kLow && SelectedUsbHz() < 8000); }
+        bool SelectedLow16K() { return _scan16kLow && SelectedUsbHz() < 8000; }
+        bool HwIsLow16K() { return _snap != null && _snap.Sensor != null && _snap.PollingRateHz > 0 && _snap.PollingRateHz < 8000 && _snap.Sensor.PersistActive && _snap.Sensor.PersistOc16K && _snap.Sensor.PersistFpsOverride == 4; }
         CheckBox _chkSplitXY, _chkDpiStep1;
         readonly RadioButton[] _dpiRadios = new RadioButton[5];
         readonly NumericUpDown[] _dpiX = new NumericUpDown[5];
@@ -592,9 +595,10 @@ namespace ViperConfig4
             bool hw16k = (_snap.Sensor != null && _snap.Sensor.Valid && hwRate >= 8000 && (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K));
             int hwTier = hw16k ? 16000 : hwRate;
             int selTier = _selectedRate > 0 ? _selectedRate : hwTier;
-            string tierNameHw = hwTier == 16000 ? "16K(8K USB)" : (hwTier >= 1000 ? (hwTier / 1000) + "K" : hwTier + "Hz");
-            string tierNameSel = selTier == 16000 ? "16K" : (selTier >= 1000 ? (selTier / 1000) + "K" : selTier + "Hz");
-            string rateTxt = (selTier != hwTier)
+            bool hwLow16 = HwIsLow16K(), selLow16 = SelectedLow16K();
+            string tierNameHw = hwTier == 16000 ? "16K(8K USB)" : ((hwTier >= 1000 ? (hwTier / 1000) + "K" : hwTier + "Hz") + (hwLow16 ? "+16K" : ""));
+            string tierNameSel = selTier == 16000 ? "16K" : ((selTier >= 1000 ? (selTier / 1000) + "K" : selTier + "Hz") + (selLow16 ? "+16K" : ""));
+            string rateTxt = (selTier != hwTier || hwLow16 != selLow16)
                 ? string.Format(L("{0}→{1}(未应用)", "{0}→{1}*"), tierNameHw, tierNameSel)
                 : tierNameHw;
             bool fsOnNow = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.FrameSyncEnabled : true;
@@ -1755,7 +1759,7 @@ namespace ViperConfig4
             {
                 if (_scanBtns[i] == null) continue;
                 bool is16 = (i == 1);
-                bool allowed = !is16 || usb == 8000;
+                bool allowed = true;
                 bool sel = is16 ? want16k : !want16k;
                 Color ac = is16 ? UiTheme.Cyan : UiTheme.Accent;
                 Color acSoft = is16 ? UiTheme.CyanSoft : UiTheme.AccentSoft;
@@ -1777,7 +1781,8 @@ namespace ViperConfig4
             int hwTierNow = (_snap.PollingRateHz >= 8000 && _snap.Sensor != null && (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K))
                 ? 16000
                 : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
-            if (tier != hwTierNow)
+            bool lowChanged = (tier < 8000) && (SelectedLow16K() != HwIsLow16K());
+            if (tier != hwTierNow || lowChanged)
             {
                 SetStatus(string.Format(
                     L("已选 {0}，尚未写入。点右下角「应用」或按 Ctrl+S 生效。", "Selected {0}, not applied yet. Click Apply or press Ctrl+S."),
@@ -1789,16 +1794,17 @@ namespace ViperConfig4
         string DescribeTier(int tier)
         {
             if (tier >= 16000) return L("8000 Hz 回报率 + 16K 刷新率", "8000 Hz polling + 16K refresh");
+            if (tier < 8000 && SelectedLow16K()) return string.Format(L("{0} Hz 回报率 + 16K 刷新率", "{0} Hz polling + 16K refresh"), tier);
             return string.Format(L("{0} Hz 回报率", "{0} Hz polling"), tier > 0 ? tier : 1000);
         }
 
         void UpdateRateHint()
         {
             if (_lblFpsHint == null) return;
-            if (SelectedUsbHz() != 8000)
+            if (SelectedLow16K())
             {
-                _lblFpsHint.Text = L("16K 刷新率只在 8000 Hz 下可选；改完点「应用」，断电 5 秒重启后生效。",
-                                     "16K refresh is 8000 Hz only. Apply, then power off 5+ s to take effect.");
+                _lblFpsHint.Text = L("低回报率 + 16K：传感器 16K 扫描，每次回报取最新一帧；改完点「应用」，断电 5 秒重启后生效。",
+                                     "Low polling + 16K: sensor scans 16K, each report sends the newest frame. Apply, then power off 5+ s.");
             }
             else
             {
@@ -2055,6 +2061,7 @@ namespace ViperConfig4
                 bool hw16kNow = _snap.PollingRateHz >= 8000 && _snap.Sensor != null && _snap.Sensor.Valid &&
                     (_snap.Sensor.Is16KActive || _snap.Sensor.Is16KAsyncActive || _snap.Sensor.PersistOc16K);
                 _selectedRate = hw16kNow ? 16000 : (_snap.PollingRateHz > 0 ? _snap.PollingRateHz : 1000);
+                _scan16kLow = HwIsLow16K();
                 HighlightRateButtons();
 
                 _stageCount = Math.Max(1, Math.Min(5, _snap.Stages.Count));
@@ -2375,7 +2382,8 @@ namespace ViperConfig4
                     LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
                     bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
                     bool fsOff = wantFsOff;
-                    bool oc16k = want16k && (targetUsbHz >= 8000);
+                    bool oc16k = want16k;
+                    byte fpsOv = (want16k && targetUsbHz < 8000) ? (byte)4 : (byte)0;
                     var st = _snap.Sensor;
                     bool cur16kAny = st.Is16KActive || st.Is16KAsyncActive || st.PersistOc16K;
                     bool curFsOff = !st.FrameSyncEnabled || st.PersistFrameSyncOff;
@@ -2385,7 +2393,7 @@ namespace ViperConfig4
                         _chkDownshift.Checked != st.CpiDownshift ||
                         dz != (byte)st.DeadzoneRaw ||
                         landA != st.Reg12_4D || landB != st.Reg24_54 ||
-                        fsOff != curFsOff || oc16k != cur16kAny || st.PersistFpsOverride != 0;
+                        fsOff != curFsOff || oc16k != cur16kAny || st.PersistFpsOverride != fpsOv;
                     if (sensorChanged)
                     {
                         sensorWriteDone = true;
@@ -2393,8 +2401,8 @@ namespace ViperConfig4
                         if (_snap.Sensor.PersistSupported)
                         {
                             bool ok = (fsOff && oc16k && supports16kAsync)
-                                ? _transport.WritePersistentSensor16KAsync(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, 0)
-                                : _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, 0);
+                                ? _transport.WritePersistentSensor16KAsync(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, fpsOv)
+                                : _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, fpsOv);
                             allOk &= ok;
                             log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
                         }
@@ -2487,7 +2495,7 @@ namespace ViperConfig4
             var t = _snap.Sensor;
             int targetUsbHz = SelectedUsbHz();
             bool want16k = SelectedWants16K();
-            string tierTag = want16k ? L("8000 Hz + 16K 刷新率", "8000 Hz + 16K refresh") : (targetUsbHz + " Hz");
+            string tierTag = want16k ? string.Format(L("{0} Hz + 16K 刷新率", "{0} Hz + 16K refresh"), targetUsbHz) : (targetUsbHz + " Hz");
             string rej;
             bool canDisableFs = ViperTransport.CanDisableFrameSync(targetUsbHz, want16k, _snap.HookActive, t.PersistSupported, _snap.FirmwareVersion, _zh, out rej);
 
@@ -2706,7 +2714,7 @@ namespace ViperConfig4
                     if (rateOk) _snap.PollingRateHz = targetUsbHz;
                 }
                 string detail = "";
-                bool ok = rateOk && _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, want16k, isV7, _zh, out detail, targetUsbHz, supports16kAsync);
+                bool ok = rateOk && _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, want16k, isV7, _zh, out detail, targetUsbHz, supports16kAsync, (want16k && targetUsbHz < 8000) ? (byte)4 : (byte)0);
                 ReadSnapshotAndBind();
                 if (ok) PushHistory(entering16kAsync ? "开启 16K 异步" : (fsOn ? "开启帧同步" : "关闭帧同步"), beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + (rateOk ? detail : L("切换 USB 回报率失败，请唤醒鼠标后重试。", "Polling rate switch failed.")), ok ? UiTheme.Accent : UiTheme.Err);
