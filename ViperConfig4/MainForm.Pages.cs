@@ -116,13 +116,18 @@ namespace ViperConfig4
                     _rateBtns[i].Top = row1Top;
                     _rateBtns[i].Size = new Size(rNormW, rBtnH);
                 }
-                int scanW = rNormW * 2 + rGap;
+                int rowTotalW = rNormW * 4 + rGap * 3;
+                int scanGap = 5;
+                int scanBaseW = Math.Max(42, (rowTotalW - scanGap * 4) / 5);
+                int curX = rLeft;
                 for (int i = 0; i < _scanBtns.Length; i++)
                 {
                     if (_scanBtns[i] == null) continue;
-                    _scanBtns[i].Left = rLeft + i * (scanW + rGap);
+                    int bw = (i == _scanBtns.Length - 1) ? Math.Max(42, rLeft + rowTotalW - curX) : scanBaseW;
+                    _scanBtns[i].Left = curX;
                     _scanBtns[i].Top = row2Top;
-                    _scanBtns[i].Size = new Size(scanW, rBtnH);
+                    _scanBtns[i].Size = new Size(bw, rBtnH);
+                    curX += bw + scanGap;
                 }
 
                 int hintTop = row2Top + rBtnH + 8;
@@ -683,19 +688,12 @@ namespace ViperConfig4
                     Cursor = Cursors.Hand,
                     TabStop = true
                 };
-                b.Click += (s, e) => {
-                    // 切到 8000 Hz 时保留已选的 16K 刷新率；切到其它回报率时刷新率自动回到跟随
-                    // 切换回报率时保留已选的传感器刷新率（跟随 / 16K）
-                    bool keep16 = SelectedWants16K();
-                    _scan16kLow = keep16 && hz < 8000;
-                    int next = (hz == 8000 && keep16) ? 16000 : hz;
-                    OnTierPicked(next);
-                };
+                b.Click += (s, e) => OnUsbRatePicked(hz);
                 _rateBtns[i] = b;
                 _cardFreqHub.Controls.Add(b);
             }
 
-            // 第 2 行：传感器刷新率（FPS）— 只管传感器每秒扫描多少帧
+            // 第 2 行：传感器刷新率（FPS）— 直接选具体数值：1K / 2K / 4K / 8K / 16K（同档写 fpsOverride=0）
             _lblSensorFpsTitle = new Label
             {
                 Text = L("传感器刷新率", "Sensor Refresh"),
@@ -705,29 +703,21 @@ namespace ViperConfig4
                 Font = new Font("Microsoft YaHei UI", 8.3f, FontStyle.Bold)
             };
             _cardFreqHub.Controls.Add(_lblSensorFpsTitle);
-            string[] scanTxt = { L("跟随回报率", "Follow Polling"), L("16K", "16K") };
-            for (int i = 0; i < 2; i++)
+            string[] scanTxt = { "1K", "2K", "4K", "8K", "16K" };
+            for (int i = 0; i < _scanBtns.Length; i++)
             {
-                int idx = i;
+                int scanHz = _scanVals[i];
                 var b = new Button
                 {
                     Text = scanTxt[i],
-                    Location = new Point(100 + i * 180, 90),
-                    Size = new Size(174, 34),
+                    Location = new Point(100 + i * 70, 90),
+                    Size = new Size(64, 34),
                     FlatStyle = FlatStyle.Flat,
-                    Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold),
+                    Font = new Font("Segoe UI", 8.9f, FontStyle.Bold),
                     Cursor = Cursors.Hand,
                     TabStop = true
                 };
-                if (idx == 1)
-                    _tips.SetToolTip(b, L("传感器以 16000 帧/秒扫描，回报率不变，每次回报取最新一帧。",
-                                          "Sensor scans at 16000 FPS; polling rate unchanged, each report sends the newest frame."));
-                b.Click += (s, e) => {
-                    if (idx == 0) { _scan16kLow = false; OnTierPicked(SelectedUsbHz()); return; }
-                    int usbNow = SelectedUsbHz();
-                    if (usbNow < 8000) { _scan16kLow = true; OnTierPicked(usbNow); return; }
-                    OnTierPicked(16000);
-                };
+                b.Click += (s, e) => OnScanHzPicked(scanHz);
                 _scanBtns[i] = b;
                 _cardFreqHub.Controls.Add(b);
             }
@@ -1212,10 +1202,12 @@ namespace ViperConfig4
             var btnReadLiveTel = MakeMiniBtn(L("读取实时 SPI", "Probe Live SPI"), new Point(CARD_W - 134, 40), 118);
             btnReadLiveTel.Click += (s, e) => {
                 if (_previewMode || !_snap.Connected || !_snap.HookActive) return;
+                int liveHz = _transport.ReadLivePollingRateHz();
+                if (liveHz > 0) _snap.PollingRateHz = liveHz;
                 if (_transport.ReadLiveSensorRegisters(_snap.Sensor))
                 {
                     BindSnapshotToUi();
-                    SetStatus(L("✓ 已读取实时传感器 SPI 寄存器", "✓ Live sensor SPI registers read"), UiTheme.Accent);
+                    SetStatus(string.Format(L("✓ 已读取实时传感器 SPI 寄存器：{0}", "✓ Live sensor SPI read: {0}"), _snap.Sensor.ModeSummary(_zh, _snap.PollingRateHz)), UiTheme.Accent);
                 }
                 else SetStatus(L("⚠ 读取实时 SPI 寄存器失败", "⚠ Failed to probe live SPI registers"), UiTheme.Err);
             };

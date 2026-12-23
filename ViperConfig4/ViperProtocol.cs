@@ -52,6 +52,7 @@ namespace ViperConfig4
         public bool Is16K;
         public bool IsLockedHealthy;
         public int SensorFps;
+        public int PollingHz;
     }
 
     public class FirmwareMigrationPlan
@@ -103,12 +104,22 @@ namespace ViperConfig4
 
         public LiveModeClassification ClassifyInfo(bool zh)
         {
-            return ViperTransport.ClassifyLiveRegs(this, zh);
+            return ViperTransport.ClassifyLiveRegs(this, zh, 0);
+        }
+
+        public LiveModeClassification ClassifyInfo(bool zh, int actualPollingHz)
+        {
+            return ViperTransport.ClassifyLiveRegs(this, zh, actualPollingHz);
         }
 
         public string Classify(bool zh)
         {
-            return ViperTransport.ClassifyLiveRegs(this, zh).Label;
+            return ViperTransport.ClassifyLiveRegs(this, zh, 0).Label;
+        }
+
+        public string Classify(bool zh, int actualPollingHz)
+        {
+            return ViperTransport.ClassifyLiveRegs(this, zh, actualPollingHz).Label;
         }
     }
 
@@ -146,7 +157,7 @@ namespace ViperConfig4
         public byte PersistDeadzone;
         public byte PersistLandA;
         public byte PersistLandB;
-        public byte PersistFpsOverride; // v1.07.00+: 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
+        public byte PersistFpsOverride; // v1.07.00+: 0=同档默认, 1=2000(v1.13.00固件未重定向), 2=4000, 3=8000, 4=16000 FPS
 
         public SensorTelemetry Clone()
         {
@@ -176,6 +187,11 @@ namespace ViperConfig4
 
         public string ModeSummary(bool zh)
         {
+            return ModeSummary(zh, 0);
+        }
+
+        public string ModeSummary(bool zh, int actualPollingHz)
+        {
             if (!Valid) return zh ? "未读取（需要 Livehook 固件）" : "Unavailable (Livehook required)";
             var live = new LiveLockRegs
             {
@@ -186,7 +202,7 @@ namespace ViperConfig4
                 B6_57 = Reg6_57,
                 B6_53 = Reg6_53
             };
-            var cls = ViperTransport.ClassifyLiveRegs(live, zh);
+            var cls = ViperTransport.ClassifyLiveRegs(live, zh, actualPollingHz);
             if (cls.IsValidKnownMode) return cls.Label;
             return string.Format("Custom (40={0:X2} 41={1:X2} 46={2:X2} 57={3:X2} 53={4:X2})", Reg24_40, Reg24_41, Reg24_46, Reg6_57, Reg6_53);
         }
@@ -663,85 +679,158 @@ namespace ViperConfig4
         /// <summary>
         /// 驱动与 ViperBlackboxLab 共用的唯一权威实时寄存器判定器（op=2 读回 b24:40 / b24:41 / b24:46 / b6:57 / b6:53）：
         /// 完整识别 16K/8K/4K/2K/1K 锁相与异步全部 10 态 + Mode E 低电态。
+        /// 2 参数重载保持向后兼容（不传入回报率时仅描述传感器扫描率，不再误写死「8K 回报率」）。
         /// </summary>
         public static LiveModeClassification ClassifyLiveRegs(LiveLockRegs r, bool zh)
         {
+            return ClassifyLiveRegs(r, zh, 0);
+        }
+
+        /// <summary>
+        /// 带实际 USB 回报率感知的实时寄存器判定器：
+        /// 当 actualPollingHz &gt; 0 时，按「实际 USB 回报率 + 传感器扫描率（帧同步开/异步 · 5B 寄存器）」精准输出，
+        /// 彻底避免低回报率 + 4K/8K/16K 独立刷新率时误把传感器寄存器态写成「8K+16K」。
+        /// </summary>
+        public static LiveModeClassification ClassifyLiveRegs(LiveLockRegs r, bool zh, int actualPollingHz)
+        {
             var c = new LiveModeClassification();
+            c.PollingHz = actualPollingHz > 0 ? actualPollingHz : 0;
             if (r == null || !r.Valid)
             {
                 c.Code = "UNREAD";
                 c.Label = zh ? "未读取（请确认鼠标已唤醒且为补丁固件）" : "Not read (wake mouse & ensure patched FW)";
                 return c;
             }
+
+            string scanTag = null;
+            string modeTag = null;
+            bool isModeE = false;
+
             if (r.Is16KAsync())
             {
                 c.Code = "16K_ASYNC"; c.IsValidKnownMode = true; c.IsAsync = true; c.Is16K = true; c.SensorFps = 16000;
-                c.Label = zh ? "16K 异步（8K 回报率 + 16K 扫描 · 00 10 00 64 01）" : "16K Async (8K Polling + 16K Scan · 00 10 00 64 01)";
-                return c;
+                scanTag = "16K"; modeTag = "Mode A";
             }
-            if (r.Is16KLock())
+            else if (r.Is16KLock())
             {
                 c.Code = "16K_LOCK"; c.IsValidKnownMode = true; c.Is16K = true; c.IsLockedHealthy = true; c.SensorFps = 16000;
-                c.Label = zh ? "16K 帧同步（8K 回报率 + 16K 扫描 · 41 10 80 64 02）" : "16K Frame Sync (8K Polling + 16K Scan · 41 10 80 64 02)";
-                return c;
+                scanTag = "16K"; modeTag = "Mode A";
             }
-            if (r.Is8KAsync())
+            else if (r.Is8KAsync())
             {
                 c.Code = "8K_ASYNC"; c.IsValidKnownMode = true; c.IsAsync = true; c.SensorFps = 8000;
-                c.Label = zh ? "8K 异步（Mode A 帧同步关 · 00 11 00 64 01）" : "8K Async (Mode A FS OFF · 00 11 00 64 01)";
-                return c;
+                scanTag = "8K"; modeTag = "Mode A";
             }
-            if (r.IsStandard8KLock())
+            else if (r.IsStandard8KLock())
             {
                 c.Code = "8K_LOCK"; c.IsValidKnownMode = true; c.IsLockedHealthy = true; c.SensorFps = 8000;
-                c.Label = zh ? "Mode A · 8K 帧同步（41 11 80 64 02）" : "Mode A · 8K Frame Sync (41 11 80 64 02)";
-                return c;
+                scanTag = "8K"; modeTag = "Mode A";
             }
-            if (r.Is4KAsync())
+            else if (r.Is4KAsync())
             {
                 c.Code = "4K_ASYNC"; c.IsValidKnownMode = true; c.IsAsync = true; c.SensorFps = 4000;
-                c.Label = zh ? "4K 异步（Mode B 帧同步关 · 00 12 00 32 01）" : "4K Async (Mode B FS OFF · 00 12 00 32 01)";
-                return c;
+                scanTag = "4K"; modeTag = "Mode B";
             }
-            if (r.Is4KLock())
+            else if (r.Is4KLock())
             {
                 c.Code = "4K_LOCK"; c.IsValidKnownMode = true; c.IsLockedHealthy = true; c.SensorFps = 4000;
-                c.Label = zh ? "Mode B · 4K 帧同步（41 12 00 32 02）" : "Mode B · 4K Frame Sync (41 12 00 32 02)";
-                return c;
+                scanTag = "4K"; modeTag = "Mode B";
             }
-            if (r.Is2KAsync())
+            else if (r.Is2KAsync())
             {
                 c.Code = "2K_ASYNC"; c.IsValidKnownMode = true; c.IsAsync = true; c.SensorFps = 2000;
-                c.Label = zh ? "2K 异步（Mode C 帧同步关 · 00 13 00 19 01）" : "2K Async (Mode C FS OFF · 00 13 00 19 01)";
-                return c;
+                scanTag = "2K"; modeTag = "Mode C";
             }
-            if (r.Is2KLock())
+            else if (r.Is2KLock())
             {
                 c.Code = "2K_LOCK"; c.IsValidKnownMode = true; c.IsLockedHealthy = true; c.SensorFps = 2000;
-                c.Label = zh ? "Mode C · 2K 帧同步（41 13 00 19 02）" : "Mode C · 2K Frame Sync (41 13 00 19 02)";
-                return c;
+                scanTag = "2K"; modeTag = "Mode C";
             }
-            if (r.Is1KAsync())
+            else if (r.Is1KAsync())
             {
                 c.Code = "1K_ASYNC"; c.IsValidKnownMode = true; c.IsAsync = true; c.SensorFps = 1000;
-                c.Label = zh ? "1K 异步（Mode D 帧同步关 · 00 14 00 19 01）" : "1K Async (Mode D FS OFF · 00 14 00 19 01)";
-                return c;
+                scanTag = "1K"; modeTag = "Mode D";
             }
-            if (r.Is1KLock())
+            else if (r.Is1KLock())
             {
                 c.Code = "1K_LOCK"; c.IsValidKnownMode = true; c.IsLockedHealthy = true; c.SensorFps = 1000;
-                c.Label = zh ? "Mode D · 1K 帧同步（41 14 00 19 02）" : "Mode D · 1K Frame Sync (41 14 00 19 02)";
-                return c;
+                scanTag = "1K"; modeTag = "Mode D";
             }
-            if (r.IsModeELowPower())
+            else if (r.IsModeELowPower())
             {
                 c.Code = "1K_LP_MODE_E"; c.IsValidKnownMode = true; c.IsLockedHealthy = true; c.SensorFps = 1000;
-                c.Label = zh ? "Mode E · 低电/充电原厂帧同步（41 14 00 0D 02）" : "Mode E · Low-Power/Charging Stock FS (41 14 00 0D 02)";
+                isModeE = true;
+            }
+            else
+            {
+                c.Code = "ANOMALY";
+                c.Label = actualPollingHz > 0
+                    ? string.Format(zh ? "{0} Hz + 异常/非标准寄存器态（{1}）" : "{0} Hz + Abnormal/Other ({1})", actualPollingHz, r.ToShortHex())
+                    : string.Format(zh ? "异常/非标准寄存器态（{0}）" : "Abnormal/Other ({0})", r.ToShortHex());
                 return c;
             }
-            c.Code = "ANOMALY";
-            c.Label = zh ? string.Format("异常/非标准寄存器态（{0}）", r.ToShortHex()) : string.Format("Abnormal/Other ({0})", r.ToShortHex());
+
+            string hex = r.ToShortHex();
+            if (isModeE)
+            {
+                c.Label = actualPollingHz > 0
+                    ? string.Format(zh ? "{0} Hz + Mode E 低电/充电原厂帧同步（{1}）" : "{0} Hz + Mode E Low-Power/Charging Stock FS ({1})", actualPollingHz, hex)
+                    : string.Format(zh ? "Mode E · 低电/充电原厂帧同步（{0}）" : "Mode E · Low-Power/Charging Stock FS ({0})", hex);
+                return c;
+            }
+
+            if (actualPollingHz > 0)
+            {
+                string syncTxt = c.IsAsync
+                    ? (zh ? "异步" : "Async")
+                    : (zh ? "帧同步开" : "Frame Sync ON");
+                c.Label = string.Format(
+                    zh ? "{0} Hz + {1} 刷新率（{2} · {3}）" : "{0} Hz + {1} Refresh ({2} · {3})",
+                    actualPollingHz, scanTag, syncTxt, hex);
+            }
+            else
+            {
+                string syncTxt = c.IsAsync
+                    ? (zh ? "异步" : "Async")
+                    : (zh ? "帧同步" : "Frame Sync");
+                c.Label = string.Format(
+                    zh ? "{0} {1}（{2} 传感器扫描 · {3}）" : "{0} {1} ({2} Scan · {3})",
+                    scanTag, syncTxt, modeTag, hex);
+            }
             return c;
+        }
+
+        /// <summary>
+        /// 实时读取当前在线鼠标的 USB 回报率（同时返回运行态 selector=0 与持久态 selector=1，失败自动重试 1 次），
+        /// 绝不静默回落 8000；若两者皆读取失败则返回 0。
+        /// </summary>
+        public int ReadLivePollingRateDetail(out int liveHz, out int profHz)
+        {
+            liveHz = 0;
+            profHz = 0;
+            byte[] o;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (liveHz <= 0 && MouseCmd(0, 0xC0, new byte[] { 0, 0 }, 2, out o))
+                    liveHz = CodeToHz(o[1]);
+                if (profHz <= 0 && MouseCmd(0, 0xC0, new byte[] { 1, 0 }, 2, out o))
+                    profHz = CodeToHz(o[1]);
+                if (liveHz > 0 && profHz > 0) break;
+                if (attempt == 0) Thread.Sleep(30);
+            }
+            int eff = liveHz > 0 ? liveHz : profHz;
+            ErrorReporter.Log("INFO", string.Format("ReadLivePollingRateDetail(PID=0x{0:X4}): live={1}Hz, profile={2}Hz -> eff={3}Hz",
+                ActivePid, liveHz, profHz, eff));
+            return eff;
+        }
+
+        /// <summary>
+        /// 实时读取当前在线鼠标的 USB 回报率（优先运行态 selector=0，失败则回退持久态 selector=1；均失败返回 0）。
+        /// </summary>
+        public int ReadLivePollingRateHz()
+        {
+            int liveHz, profHz;
+            return ReadLivePollingRateDetail(out liveHz, out profHz);
         }
 
         /// <summary>
@@ -797,9 +886,27 @@ namespace ViperConfig4
         }
 
         /// <summary>
+        /// 判定板载 8B 持久槽中的 (pollingHz, fpsOverride, oc16k) 是否为用户主动选择的合法独立刷新率组合：
+        /// - fpsOverride=0：与回报率同档（1K+1K / 2K+2K / 4K+4K / 8K+8K），或 8000 Hz + 16K（oc16k=1）；
+        /// - fpsOverride=2：4K 刷新率（仅允许 pollingHz &lt;= 4000 且 oc16k=0）；
+        /// - fpsOverride=3：8K 刷新率（允许 1K/2K/4K/8K 且 oc16k=0）；
+        /// - fpsOverride=4：16K 刷新率（允许 1K/2K/4K/8K 且 oc16k=1）；
+        /// - fpsOverride=1（v1.13.00 固件中为无操作旧值）或 &gt;4、8K 倒挂 4K、低回报率裸 oc16k 均视为非法残留。
+        /// </summary>
+        public static bool IsLegalPersistentFpsCombo(int pollingHz, byte fpsOverride, bool oc16k)
+        {
+            int hz = pollingHz > 0 ? pollingHz : 1000;
+            if (fpsOverride == 0) return !(hz < 8000 && oc16k);
+            if (fpsOverride == 2) return !oc16k && hz <= 4000;
+            if (fpsOverride == 3) return !oc16k && hz <= 8000;
+            if (fpsOverride == 4) return oc16k && hz <= 8000;
+            return false;
+        }
+
+        /// <summary>
         /// 升级安全迁移判定（纯函数，可供 --selftest 单测）：
-        /// 当驱动发现固件版本发生变化，或首次发现板载持久槽留有高危旧状态（如 1.10-1.12 残留的低回报率 fpsOverride / 非法 oc16k），
-        /// 立即计划「清空全 8B 持久槽 + 干净重写安全基线」，保留用户死区/落地平滑/休眠/直线/降档，归零高危标志位。
+        /// 当驱动发现固件版本发生变化，或发现板载持久槽留有非法/历史高危状态（如倒挂 fpsOverride、低回报率裸 oc16k、无操作 fpsOverride=1 等），
+        /// 计划「清空全 8B 持久槽 + 干净重写安全基线」；对用户主动选择的合法低回报率 + 4K/8K/16K 组合直接放行。
         /// </summary>
         public static FirmwareMigrationPlan PlanFirmwareMigration(string lastSeenFw, string curFw, DeviceSnapshot snap, bool zh)
         {
@@ -810,11 +917,8 @@ namespace ViperConfig4
                 return plan;
 
             bool verChanged = !string.IsNullOrEmpty(lastSeenFw) && FirmwareManager.CompareVersion(lastSeenFw, curFw) != 0;
-            // 合法组合：低回报率 + 16K（fpsOverride=4 + oc16k），由用户在「传感器刷新率」行主动选择
-            bool legalLow16 = snap.Sensor.PersistFpsOverride == 4 && snap.Sensor.PersistOc16K;
-            bool hasLegacyHazard = snap.Sensor.PersistActive && !legalLow16 && (
-                snap.Sensor.PersistFpsOverride != 0 ||
-                (snap.PollingRateHz > 0 && snap.PollingRateHz < 8000 && snap.Sensor.PersistOc16K));
+            bool hasLegacyHazard = snap.Sensor.PersistActive &&
+                !IsLegalPersistentFpsCombo(snap.PollingRateHz, snap.Sensor.PersistFpsOverride, snap.Sensor.PersistOc16K);
 
             if (!verChanged && !hasLegacyHazard)
                 return plan;
@@ -933,51 +1037,143 @@ namespace ViperConfig4
                 case 2: return 4000;
                 case 3: return 8000;
                 case 4: return 16000;
-                default: return 0; // 自动跟随
+                default: return 0; // 同档默认（不覆写）
             }
         }
 
-        // Bug ③ 驱动层约束：独立传感器帧率（fpsMode != 0）仅在 USB 回报率等于 8000 Hz 时允许设置；
-        // 低回报率（< 8000 Hz）下强行将传感器切入高帧率 Mode A（8K/16K）会造成时钟/锁相周期失配与光标突跳，
-        // 因此回报率低于 8K 时只允许 0（自动跟随），且 8K 下不允许倒挂选择低于 8K 的帧率。
-        public static bool IsIndependentFpsAllowed(int pollingRateHz, byte fpsMode)
+        /// <summary>
+        /// 返回指定 USB 回报率下的原生同档传感器刷新率：无线模式等于当前 USB 回报率，有线模式原厂固定 Mode A 8000 Hz。
+        /// </summary>
+        public static int DefaultScanHzForPolling(int usbHz, bool isWired)
         {
-            if (fpsMode == 0) return true;
-            if (pollingRateHz < 8000) return false;
-            int targetFps = FpsModeToHz(fpsMode);
-            return targetFps >= pollingRateHz;
+            if (isWired) return 8000;
+            if (usbHz >= 8000) return 8000;
+            if (usbHz >= 4000) return 4000;
+            if (usbHz >= 2000) return 2000;
+            return 1000;
         }
 
-        // 独立设置传感器内部帧率 (v1.07.00+): 0=自动跟随, 1=2000, 2=4000, 3=8000, 4=16000 FPS
+        // 照搬 v1.09 独立传感器帧率防呆 + 严格对齐 v1.13.00 固件 dispatch_sensor_mode 实证能力：
+        // 1) 传感器刷新率严禁低于当前 USB 回报率（如 4K 下禁 2K、8K 下禁 2K/4K）；
+        // 2) 固件中 fpsOverride=1 为无操作（1K 下仍进 Mode D 1K），因此仅 2000 Hz 无线原生 Mode C 对应 2K；
+        // 3) fpsOverride=2(4K) 支持无线 1K/2K/4K；fpsOverride=3(8K) 与 fpsOverride=4(16K) 支持全四档 1K/2K/4K/8K。
+        public static bool IsIndependentFpsAllowed(int pollingRateHz, byte fpsMode)
+        {
+            int hz = pollingRateHz > 0 ? pollingRateHz : 1000;
+            if (fpsMode == 0) return true;
+            if (fpsMode > 4) return false;
+            int targetFps = FpsModeToHz(fpsMode);
+            if (targetFps < hz) return false;
+            // v1.13.00 固件 dispatch_sensor_mode 未实现 1K -> Mode C(2K) 重定向（fpsOverride=1 为 No-Op）
+            if (fpsMode == 1 && hz != 2000) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// 性能页第二行「传感器刷新率（具体档位：1000 / 2000 / 4000 / 8000 / 16000）」统一防呆与固件能力判定（供 UI 置灰、点击拦截、切回报率自动改档、应用兜底与 --selftest 共用）。
+        /// </summary>
+        public static bool IsSensorRefreshAllowed(int usbHz, int targetScanHz, bool isWired, bool hookActive, bool persistSupported, string fwVer, bool zh, out string reason)
+        {
+            reason = "";
+            int hz = usbHz > 0 ? usbHz : 1000;
+            int nativeHz = DefaultScanHzForPolling(hz, isWired);
+            if (targetScanHz != 1000 && targetScanHz != 2000 && targetScanHz != 4000 && targetScanHz != 8000 && targetScanHz != 16000)
+            {
+                reason = zh ? "未知传感器刷新率档位。" : "Unknown sensor refresh tier.";
+                return false;
+            }
+            // 防呆铁律（照搬 v1.09）：传感器刷新率不能低于当前 USB 回报率
+            if (targetScanHz < hz)
+            {
+                reason = string.Format(
+                    zh ? "防呆限制：传感器刷新率 ({0}K) 不能低于当前回报率 ({1} Hz)。"
+                       : "Guard: Sensor refresh ({0}K) cannot be lower than polling rate ({1} Hz).",
+                    targetScanHz / 1000, hz);
+                return false;
+            }
+            // 有线模式原厂固定运行 Mode A (8K)，固件 dispatch_sensor_mode 对 r0==0 严禁降频到 1K/2K/4K
+            if (isWired && targetScanHz < 8000)
+            {
+                reason = string.Format(
+                    zh ? "有线模式下固件固定运行 Mode A (≥8K)，不支持降至 {0}K；请选择 8K 或 16K。"
+                       : "USB wired mode always runs Mode A (>=8K) in firmware and cannot drop to {0}K; pick 8K or 16K.",
+                    targetScanHz / 1000);
+                return false;
+            }
+            // 原厂/旧固件（未刷持久化 Livehook）仅允许原生同档，不能选更高刷新率
+            if (targetScanHz != nativeHz && (!hookActive || !persistSupported || !IsPersistV7(fwVer)))
+            {
+                reason = zh
+                    ? "需要刷入持久化 Livehook 固件（v1.07.00+，推荐 v1.13.00）后才可独立选择高于回报率的传感器刷新率。"
+                    : "Persistent Livehook firmware (v1.07.00+, v1.13.00 recommended) is required to select higher sensor refresh.";
+                return false;
+            }
+            // v1.13.00 固件实证：dispatch_sensor_mode 未实现 1K -> Mode C(2K) 重定向（1K 下写 fpsOverride=1 仍走 Mode D 1K）
+            if (!isWired && hz == 1000 && targetScanHz == 2000)
+            {
+                reason = zh
+                    ? "v1.13.00 固件未实现 1K→2K 重定向（1000 Hz 下写 fpsOverride=1 仍走 Mode D 1K）；请选 1K，或升选 4K / 8K / 16K。"
+                    : "FW v1.13.00 does not redirect 1K to 2K (fpsOverride=1 stays 1K Mode D); select 1K, or choose 4K / 8K / 16K.";
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 将 (usbHz, targetScanHz, isWired) 精确映射为写入板载 8B 持久槽的 (fpsOverride, oc16k)。
+        /// 统一规则：
+        /// - 选到与当前回报率同档（1000+1K / 2000+2K / 4000+4K / 8000+8K）或有线 8K -> 统一写 fpsOverride=0, oc16k=false（不写 2/3）；
+        /// - 无线 1000/2000 + 4K -> fpsOverride=2, oc16k=false；
+        /// - 无线 1000/2000/4000 + 8K -> fpsOverride=3, oc16k=false；
+        /// - 1000/2000/4000 + 16K -> fpsOverride=4, oc16k=true；
+        /// - 8000 + 16K -> fpsOverride=0, oc16k=true。
+        /// </summary>
+        public static void ResolveSensorWriteParams(int usbHz, int targetScanHz, bool isWired, out byte fpsOverride, out bool oc16k)
+        {
+            int hz = usbHz > 0 ? usbHz : 1000;
+            int nativeHz = DefaultScanHzForPolling(hz, isWired);
+            if (targetScanHz == 16000)
+            {
+                fpsOverride = (hz < 8000) ? (byte)4 : (byte)0;
+                oc16k = true;
+                return;
+            }
+            // 同档统一写 fpsOverride=0（包含 1000+1K / 2000+2K / 4000+4K / 8000+8K 以及有线任意回报率+8K）
+            if (targetScanHz == nativeHz || targetScanHz <= hz)
+            {
+                fpsOverride = 0;
+                oc16k = false;
+                return;
+            }
+            if (targetScanHz == 8000)
+            {
+                fpsOverride = 3;
+                oc16k = false;
+                return;
+            }
+            if (targetScanHz == 4000)
+            {
+                fpsOverride = 2;
+                oc16k = false;
+                return;
+            }
+            fpsOverride = 0;
+            oc16k = false;
+        }
+
+        // 独立设置传感器内部帧率 (v1.07.00+): 0=同档默认, 1=2000, 2=4000, 3=8000, 4=16000 FPS
         public bool ApplySensorFpsOverride(DeviceSnapshot snap, byte fpsMode, bool zh, out string detail)
         {
             detail = "";
             if (fpsMode > 4) fpsMode = 0;
             var cur = snap.Sensor;
-            if (!IsPersistV7(snap.FirmwareVersion))
-            {
-                detail = zh ? "需要刷入 v1.07.00+ 固件才支持独立调节传感器内部 FPS" : "v1.07.00+ firmware required for independent sensor FPS";
-                return false;
-            }
-            // 防呆硬约束：独立帧率仅在 8000 Hz 回报率下可选，且传感器 FPS 不得低于 USB 轮询率
             int curHz = snap.PollingRateHz > 0 ? snap.PollingRateHz : 1000;
-            int targetFps = FpsModeToHz(fpsMode);
-            if (!IsIndependentFpsAllowed(curHz, fpsMode))
+            bool isWired = (snap.Pid == 0x00E5);
+            int targetScanHz = (fpsMode == 0) ? DefaultScanHzForPolling(curHz, isWired) : FpsModeToHz(fpsMode);
+            string rej;
+            if (!IsSensorRefreshAllowed(curHz, targetScanHz, isWired, snap.HookActive, cur != null && cur.PersistSupported, snap.FirmwareVersion, zh, out rej))
             {
-                if (curHz < 8000 && fpsMode != 0)
-                {
-                    detail = string.Format(
-                        zh ? "防呆拦截：独立传感器 FPS 仅支持在 8000 Hz 回报率下启用（当前 {0} Hz 须保持「自动跟随」以防低回报率突跳）。"
-                           : "Blocked: Independent Sensor FPS is only supported at 8000 Hz polling (keep Auto-Follow at {0} Hz).",
-                        curHz);
-                }
-                else
-                {
-                    detail = string.Format(
-                        zh ? "防呆拦截：传感器帧率 ({0} FPS) 不能低于当前 USB 轮询率 ({1} Hz)，请先调低 USB 轮询率或选更高 FPS！"
-                           : "Blocked: Sensor FPS ({0}) cannot be lower than USB polling rate ({1} Hz)!",
-                        targetFps, curHz);
-                }
+                detail = rej;
                 return false;
             }
             bool disRest = cur.Valid ? cur.DisableRest : true;
@@ -986,25 +1182,32 @@ namespace ViperConfig4
             byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
             byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
             byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
-            bool oc16k   = (fpsMode == 4) || (fpsMode == 0 && cur.PersistOc16K);
-            // 使用用户持久化的帧同步开关，避免 1K/2K 低速档原厂未锁相时被误判为「主动关闭帧同步」
-            bool fsOff   = (fpsMode == 4) ? false : cur.PersistFrameSyncOff;
+            byte writeOv;
+            bool oc16k;
+            ResolveSensorWriteParams(curHz, targetScanHz, isWired, out writeOv, out oc16k);
+            bool fsOff = cur.PersistFrameSyncOff;
+            if (fsOff)
+            {
+                string fsRej;
+                if (!CanDisableFrameSync(curHz, oc16k, snap.HookActive, cur.PersistSupported, snap.FirmwareVersion, zh, out fsRej))
+                    fsOff = false;
+            }
 
-            bool ok = WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, fsOff, fpsMode);
+            bool ok = (oc16k && fsOff && Is16KAsyncFirmware(snap.FirmwareVersion))
+                ? WritePersistentSensor16KAsync(disRest, angSnap, downsh, dz, landA, landB, writeOv)
+                : WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, fsOff, writeOv);
             if (!ok)
             {
                 detail = zh ? "写入板载 Flash 失败" : "Failed to write Flash";
                 return false;
             }
 
-            string[] labels = zh
-                ? new[] { "自动跟随轮询率", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" }
-                : new[] { "Auto (Follow Polling)", "2000 FPS", "4000 FPS", "8000 FPS", "16000 FPS" };
+            string scanLabel = (targetScanHz / 1000) + "K";
             string rebootTip = (ActivePid == 0x00E5)
                 ? (zh ? "，请拔掉 USB 线并将底部开关拨至 OFF 断电 5 秒以上重启后生效" : " — unplug USB and switch bottom power OFF for 5+ seconds to take effect")
                 : (zh ? "，请将鼠标底部电源开关拨至 OFF 断电 5 秒以上重启后生效" : " — switch bottom power OFF for 5+ seconds and turn back ON to take effect");
-            detail = string.Format(zh ? "传感器内部帧率已写入板载 {0}（USB 保持 {1} Hz）{2}" : "Sensor FPS saved to Flash: {0} (USB kept at {1} Hz){2}",
-                labels[fpsMode], curHz, rebootTip);
+            detail = string.Format(zh ? "已写入板载：{0} Hz + {1} 刷新率{2}" : "Saved to Flash: {0} Hz + {1} refresh{2}",
+                curHz, scanLabel, rebootTip);
             return ok;
         }
 
@@ -1238,14 +1441,22 @@ namespace ViperConfig4
             return false;
         }
 
-        // 独立切换帧同步与 16K（v1.13.00+ 全五档 1K/2K/4K/8K/16K 自由开关帧同步；旧固件保持分级门禁）
+        // 独立切换帧同步与传感器刷新率（v1.13.00+ 全组合自由开关帧同步；保留合法 fpsOverride=2/3/4；旧固件保持分级门禁）
         public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000, bool supports16KAsync = false, byte fpsOverride = 0)
         {
             detail = "";
             if (!frameSyncOn && !supports16KAsync) oc16k = false;
-            bool low16 = oc16k && curPollingHz > 0 && curPollingHz < 8000 && fpsOverride == 4;
-            if (curPollingHz < 8000 && !low16) oc16k = false;
-            int effectiveHz = (oc16k && !low16) ? 8000 : (curPollingHz > 0 ? curPollingHz : 8000);
+            int usbHz = curPollingHz > 0 ? curPollingHz : 8000;
+            bool low16 = oc16k && usbHz < 8000 && fpsOverride == 4;
+            if (usbHz < 8000 && !low16) oc16k = false;
+            byte safeFpsOv = 0;
+            if (low16) safeFpsOv = 4;
+            else if (!oc16k && (fpsOverride == 2 || fpsOverride == 3) && IsIndependentFpsAllowed(usbHz, fpsOverride))
+                safeFpsOv = fpsOverride;
+            int targetScanHz = oc16k ? 16000 : (safeFpsOv > 0 ? FpsModeToHz(safeFpsOv) : usbHz);
+            int effectiveHz = Math.Max(usbHz, targetScanHz == 16000 ? 8000 : targetScanHz);
+            string comboTag = string.Format(zh ? "{0} Hz + {1}K 刷新率" : "{0} Hz + {1}K refresh", usbHz, targetScanHz / 1000);
+
             bool ok = true;
             bool disRest = cur.Valid ? cur.DisableRest : true;
             bool angSnap = cur.Valid && cur.AngleSnapping == 1;
@@ -1253,39 +1464,27 @@ namespace ViperConfig4
             byte dz      = cur.Valid ? (byte)cur.DeadzoneRaw : (byte)0x00;
             byte landA   = cur.Valid ? cur.Reg12_4D : (byte)0x02;
             byte landB   = cur.Valid ? cur.Reg24_54 : (byte)0x02;
-            byte safeFpsOv = low16 ? (byte)4 : (byte)0; // 仅「低回报率 + 16K」保留 fpsOverride=4，其余清零
 
             if (frameSyncOn)
             {
                 if (cur.PersistSupported)
                     ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, oc16k, false, safeFpsOv);
                 string baseNote;
-                bool baseLocked = CheckLockHealthy(effectiveHz, oc16k ? 16000 : effectiveHz, effectiveHz, out baseNote, zh);
-                if (baseLocked && effectiveHz >= 8000)
+                bool baseLocked = CheckLockHealthy(usbHz, targetScanHz, targetScanHz, out baseNote, zh);
+                if (baseLocked && effectiveHz >= 8000 && safeFpsOv == 0)
                     ok &= SpiWriteVerified(24, 0x41, oc16k ? (byte)0x10 : (byte)0x11);
-                int finalFps = (oc16k && effectiveHz >= 8000) ? 16000 : effectiveHz;
                 string lockNote = baseNote;
-                bool lockedNow = baseLocked && CheckLockHealthy(effectiveHz, finalFps, finalFps, out lockNote, zh);
+                bool lockedNow = baseLocked && CheckLockHealthy(usbHz, targetScanHz, targetScanHz, out lockNote, zh);
                 string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
                                    : (zh ? "（当前 v1.06 仅本次有效，刷入新版固件可重启保持）" : " (live only on v1.06; update FW to persist)");
-                if (!lockedNow)
+                if (safeFpsOv > 0)
+                    detail = string.Format(zh ? "{0}（帧同步开）已写入板载，请拔线断电 ≥5 秒重启生效" : "{0} (Frame Sync ON) saved — power-cycle OFF 5+s", comboTag);
+                else if (!lockedNow)
                     detail = (zh ? "帧同步设置已写入板载；" : "Frame Sync saved to Flash; ") + lockNote;
                 else if (oc16k)
-                    detail = (zh ? "帧同步已开 · 16K 扫描（8K 回报率）已激活" : "Frame Sync ON · 16K Scan (8K Polling) Active") + tail;
+                    detail = string.Format(zh ? "帧同步已开 · {0} 已激活" : "Frame Sync ON · {0} Active", comboTag) + tail;
                 else
-                    detail = string.Format(zh ? "帧同步已开启（{0} 锁相）" : "Frame Sync ON ({0} Lock)", effectiveHz >= 1000 ? (effectiveHz / 1000) + "K" : effectiveHz + "Hz") + tail;
-                if (low16)
-                    detail = string.Format(zh ? "{0} Hz + 16K 刷新率（帧同步开）已写入板载，请拔线断电 ≥5 秒重启生效" : "{0} Hz + 16K refresh (Frame Sync ON) saved — power-cycle OFF 5+s", curPollingHz);
-            }
-            else if (low16 && supports16KAsync)
-            {
-                if (cur.PersistSupported)
-                    ok &= WritePersistentSensor16KAsync(disRest, angSnap, downsh, dz, landA, landB, 4);
-                else
-                    ok = false;
-                detail = ok
-                    ? string.Format(zh ? "{0} Hz + 16K 异步已写入板载，请拔线断电 ≥5 秒重启生效" : "{0} Hz + 16K Async saved — power-cycle OFF 5+s", curPollingHz)
-                    : (zh ? "写入失败，请唤醒鼠标后重试。" : "Write failed.");
+                    detail = string.Format(zh ? "帧同步已开启（{0} 锁相）" : "Frame Sync ON ({0} Lock)", comboTag) + tail;
             }
             else if (oc16k && supports16KAsync)
             {
@@ -1294,7 +1493,7 @@ namespace ViperConfig4
                 else
                     ok = false;
                 detail = ok
-                    ? (zh ? "16K 异步（8K 回报率 + 16K 扫描）已写入板载，请拔线并将底部开关拨至 OFF 断电 ≥5 秒重启生效" : "16K Async saved to Flash — power-cycle OFF 5+s to take effect")
+                    ? string.Format(zh ? "{0}（异步）已写入板载，请拔线并将底部开关拨至 OFF 断电 ≥5 秒重启生效" : "{0} (Async) saved to Flash — power-cycle OFF 5+s to take effect", comboTag)
                     : (zh ? "写入 16K 异步持久槽失败，请唤醒鼠标后重试。" : "Failed writing 16K Async persistent slot.");
             }
             else
@@ -1303,7 +1502,7 @@ namespace ViperConfig4
                 {
                     // op=3 写持久槽同时会由固件内部 apply_persistent_cfg 按真实 (b24:41, b6:57) 安全执行，
                     // 绝不再从驱动侧盲写硬编码 b24:41=0x11，确保 4K/2K/1K 异步分频不被破坏！
-                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, low16, true, safeFpsOv);
+                    ok &= WritePersistentSensor(disRest, angSnap, downsh, dz, landA, landB, false, true, safeFpsOv);
                 }
                 else if (effectiveHz >= 8000)
                 {
@@ -1315,10 +1514,9 @@ namespace ViperConfig4
                     ok &= SpiWriteVerified(6, 0x53, 0x01);
                     ok &= SpiWrite(7, 0x40, 0x40);
                 }
-                string rateTag = effectiveHz >= 1000 ? (effectiveHz / 1000) + "K" : effectiveHz + "Hz";
                 string tail = isV7 ? (zh ? "（已写入板载，建议拔线并将底部开关拨至 OFF 断电 ≥5 秒重启完全生效）" : " (saved to Flash — power-cycle OFF 5+s to take full effect)")
                                    : (zh ? "（当前 v1.06 仅本次有效，刷入新版固件可重启保持）" : " (live only on v1.06; update FW to persist)");
-                detail = string.Format(zh ? "帧同步已关闭（{0} 异步）" : "Frame Sync OFF ({0} Async)", rateTag) + tail;
+                detail = string.Format(zh ? "帧同步已关闭（{0} 异步）" : "Frame Sync OFF ({0} Async)", comboTag) + tail;
             }
             return ok;
         }
@@ -1637,10 +1835,11 @@ namespace ViperConfig4
                 t.Reg24_54 = 0x20;
             }
 
-            // 推导当前传感器内部帧率模式（有线固定 Mode A；无线按回报率分 Mode A..D；传感器 FPS >= USB Hz）
+            // 推导当前传感器内部帧率模式（严格对齐固件 dispatch_sensor_mode：
+            // 有线固定 Mode A；无线按回报率分 Mode A..D；仅 fpsOverride=2(4K)/3(8K)/4(16K) 会向上重定向，fpsOverride=1 为无操作）
             int baseFps = (isWired || pollingHz >= 8000) ? 8000 : ((pollingHz >= 4000) ? 4000 : (pollingHz >= 2000 ? 2000 : 1000));
             int effFps = baseFps;
-            if (t.PersistActive)
+            if (t.PersistActive && t.PersistFpsOverride >= 2 && t.PersistFpsOverride <= 4)
             {
                 int ovFps = FpsModeToHz(t.PersistFpsOverride);
                 if (ovFps > effFps) effFps = ovFps;
@@ -1650,10 +1849,11 @@ namespace ViperConfig4
             bool oc16k = t.PersistActive && (t.PersistFlags & 0x08) != 0;
             bool allowAllAsync = IsAllRateAsyncFirmware(fwVer);
             bool allow16KAsync = Is16KAsyncFirmware(fwVer);
+            bool modeAAllows16k = (pollingHz >= 8000 || isWired || t.PersistFpsOverride == 4);
 
             if (effFps >= 8000)
             {
-                if (fsOff && oc16k && allow16KAsync && (pollingHz >= 8000 || t.PersistFpsOverride == 4))
+                if (fsOff && oc16k && allow16KAsync && modeAAllows16k)
                 {
                     t.Reg24_40 = 0x00; t.Reg24_41 = 0x10; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
                 }
@@ -1661,7 +1861,7 @@ namespace ViperConfig4
                 {
                     t.Reg24_40 = 0x00; t.Reg24_41 = 0x11; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
                 }
-                else if (oc16k && (pollingHz >= 8000 || t.PersistFpsOverride == 4))
+                else if (oc16k && modeAAllows16k)
                 {
                     t.Reg24_40 = 0x41; t.Reg24_41 = 0x10; t.Reg24_46 = 0x80; t.Reg6_53 = 0x02; t.Reg6_57 = 0x64;
                 }

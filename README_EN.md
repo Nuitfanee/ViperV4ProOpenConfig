@@ -12,7 +12,7 @@
 
 Source code for a **zero-dependency, Synapse-free** open-source configuration tool and onboard Flash-persistent firmware patch builder engineered exclusively for the **Razer Viper V4 Pro (Focus Pro 50K Gen-3 optical sensor)**.
 
-> **Current Version**: **Driver `v1.13.01` · Firmware `v1.13.00` (byte-exact stock rollback `v1.13.99`).** Includes all borderless dark-UI and narrow-window/high-DPI fixes from `v1.15.00`, splits **Polling Rate (`1000 / 2000 / 4000 / 8000 Hz`)** and **Sensor Refresh (`Follow Polling / 16K`, selectable across all `1000–8000 Hz` polling rates)** into two clean rows, unlocks **all-tier Frame Sync ON/OFF (including official 16K Async & low-polling 16K)**, adds automatic firmware-upgrade 8B slot migration, triple keyboard/CLI freeze recovery, and live SPI register readback (see [CHANGELOG.md](CHANGELOG.md)).
+> **Current Version**: **Driver `v1.13.02` · Firmware `v1.13.00` (byte-exact stock rollback `v1.13.99`).** Includes all borderless dark-UI and narrow-window/high-DPI fixes from `v1.15.00`, splits **Polling Rate (`1000 / 2000 / 4000 / 8000 Hz`)** and **Sensor Refresh (`1K / 2K / 4K / 8K / 16K` direct numeric tiers with built-in guards)** into two clean rows, unlocks **all-tier Frame Sync ON/OFF (including official 16K Async & low-polling high-refresh combinations)**, adds automatic firmware-upgrade 8B slot migration, triple keyboard/CLI freeze recovery, and accurate live SPI register readback showing real USB polling + sensor scan rate (see [CHANGELOG.md](CHANGELOG.md)).
 
 > **Authors, Source-Only & License Policy**:  
 > - **Co-Authors**: Jointly developed and maintained by **`Qiye-Theideamaker`** and **`loannes`** for personal learning, research, and non-profit use only.  
@@ -85,10 +85,10 @@ Rather than a superficial UI wrapper, this project is built on deep static disas
 ### 2. Unlocked with `v1.13.00` Persistent Livehook Firmware (Driver Also Backward-Compatible with `v1.09.00`)
 - **4-Preset Feel Switcher (Decoupled from Polling / Frame Sync)**:
   - **① V4P Stock Soft (40/32)**, **② V3P Classic Balanced (32/2)**, **③ Zero-Deadzone Crisp (0/2)**, **④ Zero-Damping Raw (0/0)**.
-- **Two-Row Polling & Sensor Refresh + All-Tier Frame Sync ON/OFF + Official 16K Async**:
-  - **Row 1 — Polling Rate**: `1000 / 2000 / 4000 / 8000 Hz`; **Row 2 — Sensor Refresh**: `Follow Polling / 16K` (starting in driver `v1.13.01`, **`16K` 16,000 FPS sensor scan is selectable across all `1000 / 2000 / 4000 / 8000 Hz` polling rates**, sending the newest frame on each USB report using `v1.13.00` firmware with no reflash needed);
-  - On firmware `v1.13.00`, **Frame Sync can be freely toggled ON (hardware phase lock) or OFF (async)** on every tier (`1000 / 2000 / 4000 / 8000 Hz`, with or without `16K`, including **16K Async**); settings persist across sleep/wake and power cycles (power-cycle OFF ≥5 s after applying);
-  - Sensor tab includes side-by-side **Read Live Registers (`op=2` live SPI vs `op=4` Flash slot)** verification shared with `ViperBlackboxLab`;
+- **Two-Row Polling & 5-Tier Sensor Refresh + All-Tier Frame Sync ON/OFF + Official 16K Async**:
+  - **Row 1 — Polling Rate**: `1000 / 2000 / 4000 / 8000 Hz`; **Row 2 — Sensor Refresh**: direct **`1K / 2K / 4K / 8K / 16K`** numeric selection (same-tier selections write `fpsOverride=0`; tiers lower than polling rate or unsupported by `v1.13.00` firmware are disabled with clear explanations; switching polling rate auto-adjusts invalid lower tiers while preserving higher selections — no firmware reflash required);
+  - On firmware `v1.13.00`, **Frame Sync can be freely toggled ON (hardware phase lock) or OFF (async)** on every supported polling/refresh combination while preserving your chosen sensor refresh rate (including **16K Async**); settings persist across sleep/wake and power cycles (power-cycle OFF ≥5 s after applying);
+  - Sensor tab includes side-by-side **Read Live Registers (`0xC0` live USB polling + `op=2` live SPI vs `op=4` Flash slot)** verification showing exact `Polling Hz + Sensor Refresh` status, shared with `ViperBlackboxLab`;
   - Automatic upgrade migration clears and cleanly rewrites the 8B persistent slot on firmware version changes; legacy `v1.09.00` firmware stays safely gated.
 - **Mode E, Synapse Warning & Triple Freeze Recovery**:
   - **Charging / Low-Battery (Mode E)**: Firmware intentionally leaves Mode E untouched to prevent unplug-stalls; charging/low-battery may temporarily revert to stock Frame Sync ON until normal power resumes.

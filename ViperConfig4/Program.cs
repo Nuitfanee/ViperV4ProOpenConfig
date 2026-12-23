@@ -194,7 +194,7 @@ namespace ViperConfig4
                 }
                 finally { try { System.IO.File.Delete(tmpMf); } catch { } }
 
-                // 6b. 测试底部键 (0x60) DPI 判定与低回报率独立帧率防呆规则
+                // 6b. 测试底部键 (0x60) DPI 判定与独立传感器刷新率五档防呆规则（照搬 1.09 + 对齐 v1.13.00 固件实证能力）
                 if (!ViperTransport.IsDpiButtonRecord(ViperTransport.GetDefaultButtonRecord(0x60)))
                     throw new Exception("Default 0x60 must be DPI record");
                 if (ViperTransport.IsDpiButtonRecord(ViperTransport.GetDefaultButtonRecord(0x01)))
@@ -203,11 +203,71 @@ namespace ViperConfig4
                     throw new Exception("8K polling should allow 8K/16K FPS");
                 if (ViperTransport.IsIndependentFpsAllowed(8000, 1) || ViperTransport.IsIndependentFpsAllowed(8000, 2))
                     throw new Exception("8K polling must block 2K/4K FPS");
-                if (ViperTransport.IsIndependentFpsAllowed(1000, 3) || ViperTransport.IsIndependentFpsAllowed(1000, 4) ||
-                    ViperTransport.IsIndependentFpsAllowed(4000, 3) || ViperTransport.IsIndependentFpsAllowed(4000, 4))
-                    throw new Exception("Polling < 8K must block independent FPS override");
+                if (ViperTransport.IsIndependentFpsAllowed(4000, 1) || !ViperTransport.IsIndependentFpsAllowed(4000, 2) ||
+                    !ViperTransport.IsIndependentFpsAllowed(4000, 3) || !ViperTransport.IsIndependentFpsAllowed(4000, 4))
+                    throw new Exception("4K polling must block 2K and allow 4K/8K/16K");
+                if (!ViperTransport.IsIndependentFpsAllowed(2000, 1) || !ViperTransport.IsIndependentFpsAllowed(2000, 2) ||
+                    !ViperTransport.IsIndependentFpsAllowed(2000, 3) || !ViperTransport.IsIndependentFpsAllowed(2000, 4))
+                    throw new Exception("2K polling should allow 2K/4K/8K/16K");
+                if (ViperTransport.IsIndependentFpsAllowed(1000, 1) || !ViperTransport.IsIndependentFpsAllowed(1000, 2) ||
+                    !ViperTransport.IsIndependentFpsAllowed(1000, 3) || !ViperTransport.IsIndependentFpsAllowed(1000, 4))
+                    throw new Exception("1K polling must block 2K (FW v1.13.00 no 1K->2K redirect) and allow 4K/8K/16K");
                 if (!ViperTransport.IsIndependentFpsAllowed(1000, 0) || !ViperTransport.IsIndependentFpsAllowed(4000, 0))
-                    throw new Exception("Auto-follow (0) must always be allowed");
+                    throw new Exception("Same-tier default (0) must always be allowed");
+
+                string srRej;
+                if (!ViperTransport.IsSensorRefreshAllowed(1000, 1000, false, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(1000, 2000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(1000, 4000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(1000, 8000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(1000, 16000, false, true, true, "1.13.00", zh, out srRej))
+                    throw new Exception("1000Hz wireless sensor refresh matrix fail: " + srRej);
+                if (ViperTransport.IsSensorRefreshAllowed(2000, 1000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(2000, 2000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(2000, 4000, false, true, true, "1.13.00", zh, out srRej))
+                    throw new Exception("2000Hz wireless sensor refresh matrix fail: " + srRej);
+                if (ViperTransport.IsSensorRefreshAllowed(4000, 1000, false, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(4000, 2000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(4000, 4000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(4000, 8000, false, true, true, "1.13.00", zh, out srRej))
+                    throw new Exception("4000Hz wireless sensor refresh matrix fail: " + srRej);
+                if (ViperTransport.IsSensorRefreshAllowed(8000, 1000, false, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(8000, 2000, false, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(8000, 4000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(8000, 8000, false, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(8000, 16000, false, true, true, "1.13.00", zh, out srRej))
+                    throw new Exception("8000Hz wireless sensor refresh matrix fail: " + srRej);
+                if (ViperTransport.IsSensorRefreshAllowed(2000, 1000, true, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(2000, 2000, true, true, true, "1.13.00", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(2000, 4000, true, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(1000, 8000, true, true, true, "1.13.00", zh, out srRej) ||
+                    !ViperTransport.IsSensorRefreshAllowed(1000, 16000, true, true, true, "1.13.00", zh, out srRej))
+                    throw new Exception("Wired 00E5 sensor refresh matrix fail: " + srRej);
+                if (!ViperTransport.IsSensorRefreshAllowed(4000, 4000, false, false, false, "1.04.01", zh, out srRej) ||
+                    ViperTransport.IsSensorRefreshAllowed(4000, 8000, false, false, false, "1.04.01", zh, out srRej))
+                    throw new Exception("Stock FW must allow same-tier only");
+
+                byte wOv; bool w16;
+                // 同档统一写 fpsOverride=0（含 1000+1K, 2000+2K, 4000+4K, 8000+8K 与有线 8K）
+                ViperTransport.ResolveSensorWriteParams(1000, 1000, false, out wOv, out w16);
+                if (wOv != 0 || w16) throw new Exception("1K+1K must resolve to ov=0, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(2000, 2000, false, out wOv, out w16);
+                if (wOv != 0 || w16) throw new Exception("2K+2K must resolve to ov=0, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(4000, 4000, false, out wOv, out w16);
+                if (wOv != 0 || w16) throw new Exception("4K+4K must resolve to ov=0, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(8000, 8000, false, out wOv, out w16);
+                if (wOv != 0 || w16) throw new Exception("8K+8K must resolve to ov=0, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(1000, 8000, true, out wOv, out w16);
+                if (wOv != 0 || w16) throw new Exception("Wired 1K+8K must resolve to ov=0, oc16k=false");
+                // 高于同档写对应 fpsOverride
+                ViperTransport.ResolveSensorWriteParams(2000, 4000, false, out wOv, out w16);
+                if (wOv != 2 || w16) throw new Exception("2K+4K must resolve to ov=2, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(1000, 8000, false, out wOv, out w16);
+                if (wOv != 3 || w16) throw new Exception("1K+8K must resolve to ov=3, oc16k=false");
+                ViperTransport.ResolveSensorWriteParams(4000, 16000, false, out wOv, out w16);
+                if (wOv != 4 || !w16) throw new Exception("4K+16K must resolve to ov=4, oc16k=true");
+                ViperTransport.ResolveSensorWriteParams(8000, 16000, false, out wOv, out w16);
+                if (wOv != 0 || !w16) throw new Exception("8K+16K must resolve to ov=0, oc16k=true");
                 // 6c. 测试纯只读锁相健康判定 IsLockHealthy (Mode A..D + 16K + 异步失锁)
                 if (!ViperTransport.IsLockHealthy(8000, 0x41, 0x11, 0x80, 0x64, 0x02))
                     throw new Exception("Mode A 8K healthy check failed");
@@ -254,11 +314,20 @@ namespace ViperConfig4
                 if (tOld4k.Reg24_40 != 0x41 || tOld4k.Reg24_41 != 0x12 || tOld4k.Reg6_53 != 0x02)
                     throw new Exception("Legacy 1.09.00 @ 4000Hz must stay Mode B locked");
 
-                // 统一实时寄存器分类器全态校验
-                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x10, B24_46 = 0x00, B6_57 = 0x64, B6_53 = 0x01 }, zh).Code != "16K_ASYNC")
-                    throw new Exception("ClassifyLiveRegs 16K_ASYNC fail");
-                if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x12, B24_46 = 0x00, B6_57 = 0x32, B6_53 = 0x01 }, zh).Code != "4K_ASYNC")
-                    throw new Exception("ClassifyLiveRegs 4K_ASYNC fail");
+                // 统一实时寄存器分类器全态校验（含带实际 USB 回报率的组合描述，严禁误把低回报率+16K 写成 8K+16K）
+                var r16Async = new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x10, B24_46 = 0x00, B6_57 = 0x64, B6_53 = 0x01 };
+                var c16NoHz = ViperTransport.ClassifyLiveRegs(r16Async, zh);
+                if (c16NoHz.Code != "16K_ASYNC" || c16NoHz.Label.Contains("8K"))
+                    throw new Exception("ClassifyLiveRegs 16K_ASYNC without pollingHz must not hardcode 8K: " + c16NoHz.Label);
+                var c4k16Async = ViperTransport.ClassifyLiveRegs(r16Async, zh, 4000);
+                if (c4k16Async.Code != "16K_ASYNC" || !c4k16Async.Label.Contains("4000 Hz") || !c4k16Async.Label.Contains("16K") || c4k16Async.Label.Contains("8K"))
+                    throw new Exception("ClassifyLiveRegs 4000Hz + 16K async label mismatch: " + c4k16Async.Label);
+                var c1k8kLock = ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x41, B24_41 = 0x11, B24_46 = 0x80, B6_57 = 0x64, B6_53 = 0x02 }, zh, 1000);
+                if (c1k8kLock.Code != "8K_LOCK" || !c1k8kLock.Label.Contains("1000 Hz") || !c1k8kLock.Label.Contains("8K"))
+                    throw new Exception("ClassifyLiveRegs 1000Hz + 8K lock label mismatch: " + c1k8kLock.Label);
+                var c2k4kAsync = ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x12, B24_46 = 0x00, B6_57 = 0x32, B6_53 = 0x01 }, zh, 2000);
+                if (c2k4kAsync.Code != "4K_ASYNC" || !c2k4kAsync.Label.Contains("2000 Hz") || !c2k4kAsync.Label.Contains("4K"))
+                    throw new Exception("ClassifyLiveRegs 2000Hz + 4K async label mismatch: " + c2k4kAsync.Label);
                 if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x13, B24_46 = 0x00, B6_57 = 0x19, B6_53 = 0x01 }, zh).Code != "2K_ASYNC")
                     throw new Exception("ClassifyLiveRegs 2K_ASYNC fail");
                 if (ViperTransport.ClassifyLiveRegs(new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x14, B24_46 = 0x00, B6_57 = 0x19, B6_53 = 0x01 }, zh).Code != "1K_ASYNC")
@@ -280,10 +349,26 @@ namespace ViperConfig4
                     throw new Exception("1.09.90 must block 4K Frame Sync OFF");
                 if (ViperTransport.CanEnable16KAsync(8000, true, true, "1.09.00", zh, out rej))
                     throw new Exception("Legacy 1.09.00 must block 16K Async");
-                if (ErrorReporter.APP_VERSION != "v1.13.01" || ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
+                if (ErrorReporter.APP_VERSION != "v1.13.02" || ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP") || ErrorReporter.APP_VERSION.ToLowerInvariant().Contains("test"))
                     throw new Exception("Unexpected APP_VERSION: " + ErrorReporter.APP_VERSION);
 
-                // 6d-2. v1.13.01 低回报率 + 16K（fpsOverride=4 + oc16k）推导、门禁与升级迁移放行
+                // 6d-2. 低回报率 + 独立传感器刷新率（4K / 8K / 16K）推导、门禁与升级迁移放行
+                var t2k4kLock = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x05, PersistFpsOverride = 2 };
+                ViperTransport.PopulateTelemetryFromPersist(t2k4kLock, 2000, "1.13.00", false);
+                if (t2k4kLock.Reg24_40 != 0x41 || t2k4kLock.Reg24_41 != 0x12 || t2k4kLock.Reg6_57 != 0x32 || t2k4kLock.Reg6_53 != 0x02)
+                    throw new Exception("2000Hz + 4K (FS=ON) must derive 41 12 00 32 02");
+                var t2k4kAsync = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15, PersistFpsOverride = 2 };
+                ViperTransport.PopulateTelemetryFromPersist(t2k4kAsync, 2000, "1.13.00", false);
+                if (t2k4kAsync.Reg24_40 != 0x00 || t2k4kAsync.Reg24_41 != 0x12 || t2k4kAsync.Reg6_57 != 0x32 || t2k4kAsync.Reg6_53 != 0x01)
+                    throw new Exception("2000Hz + 4K (FS=OFF) must derive 00 12 00 32 01");
+                var t1k8kAsync = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15, PersistFpsOverride = 3 };
+                ViperTransport.PopulateTelemetryFromPersist(t1k8kAsync, 1000, "1.13.00", false);
+                if (t1k8kAsync.Reg24_40 != 0x00 || t1k8kAsync.Reg24_41 != 0x11 || t1k8kAsync.Reg6_57 != 0x64 || t1k8kAsync.Reg6_53 != 0x01)
+                    throw new Exception("1000Hz + 8K (FS=OFF) must derive 00 11 00 64 01");
+                var t1kOv1Noop = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x05, PersistFpsOverride = 1 };
+                ViperTransport.PopulateTelemetryFromPersist(t1kOv1Noop, 1000, "1.13.00", false);
+                if (t1kOv1Noop.Reg24_41 != 0x14 || t1kOv1Noop.Reg6_57 != 0x19)
+                    throw new Exception("1000Hz + fpsOverride=1 must stay Mode D (0x14) matching FW No-Op");
                 var t4k16Lock = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x0D, PersistFpsOverride = 4 };
                 ViperTransport.PopulateTelemetryFromPersist(t4k16Lock, 4000, "1.13.00", false);
                 if (t4k16Lock.Reg24_40 != 0x41 || t4k16Lock.Reg24_41 != 0x10 || t4k16Lock.Reg24_46 != 0x80 || t4k16Lock.Reg6_57 != 0x64 || t4k16Lock.Reg6_53 != 0x02)
@@ -299,15 +384,27 @@ namespace ViperConfig4
                 if (ViperTransport.CanDisableFrameSync(4000, true, true, true, "1.09.00", zh, out rej))
                     throw new Exception("Legacy 1.09.00 must block low polling + 16K Frame Sync OFF");
 
-                // 升级安全迁移判定（1.12.02 -> 1.13.00、旧 fpsOverride=3 残留拦截，以及合法 fpsOverride=4+oc16k 放行）
+                // 升级安全迁移判定（放行合法独立刷新率组合 4K/8K/16K，继续拦截版本变更与非法倒挂/冲突残留）
                 var migSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 4000 };
-                migSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02, PersistFpsOverride = 3 };
+                migSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02, PersistFpsOverride = 3 }; // 4K 下 fpsOverride=3 与 oc16k 冲突
                 var migVer = ViperTransport.PlanFirmwareMigration("1.12.02", "1.13.00", migSnap, zh);
                 if (!migVer.NeedCleanAndRewrite || migVer.Deadzone != 0x00)
                     throw new Exception("Version change 1.12.02->1.13.00 must trigger migration clean & rewrite");
                 var migHaz = ViperTransport.PlanFirmwareMigration("", "1.13.00", migSnap, zh);
                 if (!migHaz.NeedCleanAndRewrite)
-                    throw new Exception("Legacy fpsOverride/sub-8K 16K hazard must trigger migration clean");
+                    throw new Exception("Conflicting fpsOverride=3 + oc16k hazard must trigger migration clean");
+                var badInvertedSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 8000 };
+                badInvertedSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x05, PersistFpsOverride = 2 };
+                if (!ViperTransport.PlanFirmwareMigration("", "1.13.00", badInvertedSnap, zh).NeedCleanAndRewrite)
+                    throw new Exception("Inverted 8K polling + fpsOverride=2 must trigger hazard clean");
+                var legal1k8kSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 1000 };
+                legal1k8kSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15, PersistFpsOverride = 3 };
+                if (ViperTransport.PlanFirmwareMigration("", "1.13.00", legal1k8kSnap, zh).NeedCleanAndRewrite)
+                    throw new Exception("Legal 1K + 8K (fpsOverride=3, oc16k=0) must pass migration check");
+                var legal2k4kSnap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 2000 };
+                legal2k4kSnap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x15, PersistFpsOverride = 2 };
+                if (ViperTransport.PlanFirmwareMigration("", "1.13.00", legal2k4kSnap, zh).NeedCleanAndRewrite)
+                    throw new Exception("Legal 2K + 4K (fpsOverride=2, oc16k=0) must pass migration check");
                 var legalLow16Snap = new DeviceSnapshot { Connected = true, HookActive = true, FirmwareVersion = "1.13.00", PollingRateHz = 4000 };
                 legalLow16Snap.Sensor = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistFpsOverride = 4 };
                 if (ViperTransport.PlanFirmwareMigration("1.13.00", "1.13.00", legalLow16Snap, zh).NeedCleanAndRewrite)

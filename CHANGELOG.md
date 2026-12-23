@@ -4,6 +4,25 @@
 
 ---
 
+## [v1.13.02] - 2026-12-23（驱动 v1.13.02 · 兼容固件 v1.13.00 / 回滚包 v1.13.99，无需重刷 · 传感器刷新率五档自由组合 + 实时读回按实际回报率显示）
+
+> **仅驱动更新（无需重刷固件）**：本版本只更新驱动客户端为 **`v1.13.02`**，固件仍沿用 **`v1.13.00`**（原厂无损回滚包仍为 **`v1.13.99`**），不改动固件与 `PatchBuilderV7`。已刷 `v1.13.00` 固件的玩家直接替换 `ViperConfig4.exe` 即可使用。
+
+- **传感页「读回实时寄存器」与界面状态按实际回报率 + 扫描率精准显示**：
+  - 修复旧版 `ClassifyLiveRegs` 与性能页状态栏在低回报率 + 16K 场景下将寄存器态写死显示为「8K 回报率 + 16K 扫描」的问题；
+  - 点击传感页 **「🔍 读回实时寄存器」** 时实时发起 `0xC0`（同时校验运行态与持久态，绝不静默回落 8000）+ `op=2` 真实 SPI + `op=4` 持久槽并排读回，按 **`{实际 USB 回报率} Hz + {实际扫描率}K 刷新率（帧同步开/异步 · 5B 寄存器）`** 展示（如 `2000 Hz + 4K 刷新率（异步 · 00 12 00 32 01）`、`4000 Hz + 16K 刷新率（异步 · 00 10 00 64 01）`），同步刷新顶栏与性能页状态。
+- **传感器刷新率扩展为五档具体数值自由组合（`1K / 2K / 4K / 8K / 16K`）并彻底去掉「跟随」**：
+  - 性能页第二行取消「跟随 / Follow」选项与文案，直接让用户选择具体刷新率数值 **`1K / 2K / 4K / 8K / 16K`**（默认选中与当前回报率同档；选到同档时统一写入 `fpsOverride=0`，不写多余覆写值）；
+  - 完整沿用 `v1.09` 三层防呆逻辑：低于当前回报率的刷新率按钮实时置灰（并写明原因），`v1.13.00` 固件不支持的组合（如无线 `1000 Hz + 2K`、有线模式 `1K/2K/4K`）同步置灰说明；切换回报率时若已选刷新率低于新回报率（或不受支持）自动调整为新回报率同档并在状态栏告知改成了多少，高于新回报率的合法选择（如 `1000 Hz + 8K`、`2000 Hz + 4K`、`4000 Hz + 16K`）照常保留；
+  - 拨动 **帧同步开关** 时完整保留用户已选的独立传感器刷新率（`fpsOverride=2/3/4`），不再清零；升级迁移检查（`PlanFirmwareMigration`）同步放行全部合法独立刷新率组合，继续拦截倒挂与冲突残留。
+
+### English Changelog (Driver `v1.13.02` · Compatible with FW `v1.13.00` / Rollback `v1.13.99`, No Reflash Needed)
+
+- **Accurate Live Register Readback (`Actual Polling Hz + Actual Sensor Scan Rate`)**: Fixed the display bug where `16K` registers were hardcoded as `8K Polling + 16K Scan` regardless of the actual USB polling rate. Clicking **Read Live Registers** now queries live `0xC0` polling rate (both active and profile selectors, never silently falling back to 8000 Hz) alongside `op=2` live SPI and `op=4` Flash slot, displaying exact states such as `2000 Hz + 4K Refresh (Async · 00 12 00 32 01)`.
+- **Explicit 5-Tier Sensor Refresh (`1K / 2K / 4K / 8K / 16K`) with `v1.09` Guards (No "Follow" Option)**: Replaced the old `Follow / 16K` row with direct numeric selection (`1K / 2K / 4K / 8K / 16K`), writing `fpsOverride=0` whenever the refresh tier matches the native polling rate, disabling tiers lower than polling rate or unsupported by `v1.13.00` firmware with clear explanations, auto-adjusting to the new polling tier if a higher polling rate is picked while preserving higher refresh selections, and keeping independent `fpsOverride` intact when toggling Frame Sync. Firmware remains `v1.13.00` (no reflash required).
+
+---
+
 ## [v1.13.01] - 2026-12-23（驱动 v1.13.01 · 兼容固件 v1.13.00 / 回滚包 v1.13.99，无需重刷 · 低回报率解锁 16K 传感器刷新率）
 
 > **仅驱动更新（无需重刷固件）**：本版本只更新驱动客户端为 **`v1.13.01`**，固件仍沿用 **`v1.13.00`**（原厂无损回滚包仍为 **`v1.13.99`**），不改动固件与 `PatchBuilderV7`。已刷 `v1.13.00` 固件的玩家直接替换 `ViperConfig4.exe` 即可使用。

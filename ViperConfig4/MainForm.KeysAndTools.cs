@@ -191,19 +191,20 @@ namespace ViperConfig4
                     lockRegs = string.Format("b24:40=0x{0:X2}, b24:41=0x{1:X2}, b24:46=0x{2:X2} ({3})",
                         b40, b41, b46, live ? "LiveSPI" : "RAM");
 
-                    // Bug ③：诊断报告明确记录 USB 回报率 + 传感器帧率组合（实际 FPS / 持久化覆盖 / 16K / 帧同步 / 低回报率失配标记）
+                    // 诊断报告记录 USB 回报率 + 具体传感器刷新率数值（仅对非法残留标记告警）
                     int actFps = _snap.Sensor.ActualSensorFps();
                     byte rawOv = _snap.Sensor.PersistActive ? _snap.Sensor.PersistFpsOverride : (byte)0;
                     int ovHz = ViperTransport.FpsModeToHz(rawOv);
-                    string ovTxt = ovHz > 0 ? (ovHz + " FPS") : "Auto";
-                    bool lowPollMismatch = (_snap.PollingRateHz > 0 && _snap.PollingRateHz < 8000) &&
-                                           (rawOv != 0 || _snap.Sensor.PersistOc16K || actFps >= 8000);
-                    sensorFpsInfo = string.Format("actual={0} FPS, persistOverride={1} (raw={2}), oc16k={3}, frameSync={4}",
-                        actFps, ovTxt, rawOv, _snap.Sensor.Is16KActive || _snap.Sensor.PersistOc16K,
+                    int nativeScanHz = ViperTransport.DefaultScanHzForPolling(_snap.PollingRateHz, _snap.Pid == 0x00E5);
+                    string ovTxt = ovHz > 0 ? ((ovHz / 1000) + "K (ov=" + rawOv + ")") : ((nativeScanHz / 1000) + "K (ov=0)");
+                    bool illegalFpsCombo = _snap.Sensor.PersistActive &&
+                                           !ViperTransport.IsLegalPersistentFpsCombo(_snap.PollingRateHz, rawOv, _snap.Sensor.PersistOc16K);
+                    sensorFpsInfo = string.Format("actual={0}K ({1} FPS), persistTarget={2}, oc16k={3}, frameSync={4}",
+                        actFps / 1000, actFps, ovTxt, _snap.Sensor.Is16KActive || _snap.Sensor.PersistOc16K,
                         _snap.Sensor.PersistFrameSyncOff ? "OFF(persist)" : (_snap.Sensor.FrameSyncEnabled ? "ON" : "OFF(live)"));
-                    rateFpsPair = string.Format("USB {0}Hz + Sensor {1} FPS (persist={2}{3})",
-                        _snap.PollingRateHz, actFps, ovTxt,
-                        lowPollMismatch ? ", WARN:LOW_POLL_HIGH_FPS_MISMATCH" : "");
+                    rateFpsPair = string.Format("{0} Hz + {1}K Refresh (persist={2}{3})",
+                        _snap.PollingRateHz, actFps / 1000, ovTxt,
+                        illegalFpsCombo ? ", WARN:ILLEGAL_PERSIST_FPS_COMBO" : "");
                 }
                 return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nSensorFps   : {5}\nRateFpsPair : {6}\nLOD         : {7}\nLockRegs    : {8}\nLanguage    : {9}\nTabIndex    : {10}\nMacrosON    : {11} (count={12})",
                     _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz, sensorFpsInfo, rateFpsPair, lodInfo, lockRegs, _zh ? "zh" : "en", _currentTab, _macroEngine.Enabled, _macroEngine.Macros.Count);

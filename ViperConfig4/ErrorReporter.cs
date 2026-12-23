@@ -29,7 +29,7 @@ namespace ViperConfig4
     public static class ErrorReporter
     {
         // === 驱动版本号常量 ===
-        public const string APP_VERSION = "v1.13.01";
+        public const string APP_VERSION = "v1.13.02";
         public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
         public const string QQ_GROUP = "572340722";
         const int MAX_RING_LINES = 200;
