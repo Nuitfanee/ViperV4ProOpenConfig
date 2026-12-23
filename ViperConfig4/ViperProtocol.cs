@@ -43,6 +43,44 @@ namespace ViperConfig4
         public ushort Extra;
     }
 
+    public class LiveLockRegs
+    {
+        public bool Valid;
+        public byte B24_40;
+        public byte B24_41;
+        public byte B24_46;
+        public byte B6_57;
+        public byte B6_53;
+
+        public bool IsStandard8KLock() { return Valid && B24_40 == 0x41 && B24_41 == 0x11 && B24_46 == 0x80 && B6_57 == 0x64 && B6_53 == 0x02; }
+        public bool Is16KLock() { return Valid && B24_40 == 0x41 && B24_41 == 0x10 && B24_46 == 0x80 && B6_57 == 0x64 && B6_53 == 0x02; }
+        public bool Is8KAsync() { return Valid && B24_40 == 0x00 && B24_41 == 0x11 && B24_46 == 0x00 && B6_53 == 0x01; }
+        public bool Is16KAsync() { return Valid && B24_40 == 0x00 && B24_41 == 0x10 && B24_46 == 0x00 && B6_53 == 0x01; }
+
+        public string ToShortHex()
+        {
+            if (!Valid) return "-- -- -- -- --";
+            return string.Format("{0:X2} {1:X2} {2:X2} {3:X2} {4:X2}", B24_40, B24_41, B24_46, B6_57, B6_53);
+        }
+
+        public string ToLabeledHex()
+        {
+            if (!Valid) return "b24:40=--  b24:41=--  b24:46=--  b6:57=--  b6:53=--";
+            return string.Format("b24:40={0:X2}  b24:41={1:X2}  b24:46={2:X2}  b6:57={3:X2}  b6:53={4:X2}",
+                B24_40, B24_41, B24_46, B6_57, B6_53);
+        }
+
+        public string Classify(bool zh)
+        {
+            if (!Valid) return zh ? "未读取（请确认鼠标已唤醒且为补丁固件）" : "Not read (wake mouse & ensure patched FW)";
+            if (Is16KAsync()) return zh ? "✓ 16K 异步（00 10 00 64 01）" : "✓ 16K Async (00 10 00 64 01)";
+            if (Is8KAsync()) return zh ? "8K 异步（00 11 00 64 01）" : "8K Async (00 11 00 64 01)";
+            if (Is16KLock()) return zh ? "16K 锁相（41 10 80 64 02）" : "16K Lock (41 10 80 64 02)";
+            if (IsStandard8KLock()) return zh ? "8K 锁相（41 11 80 64 02）" : "8K Lock (41 11 80 64 02)";
+            return zh ? string.Format("低回报率 / 其他模式（{0}）", ToShortHex()) : string.Format("Lower-Rate / Other ({0})", ToShortHex());
+        }
+    }
+
     public class SensorTelemetry
     {
         public bool Valid;
@@ -90,13 +128,15 @@ namespace ViperConfig4
         public int DeadzoneRaw { get { return Reg6_6B & 0x3F; } }
         public bool FrameSyncEnabled { get { return !(Reg24_40 == 0x00 && Reg24_46 == 0x00); } }
         public bool Is16KActive { get { return Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41; } }
+        public bool Is16KAsyncActive { get { return Valid && Reg24_40 == 0x00 && Reg24_41 == 0x10 && Reg24_46 == 0x00 && Reg6_53 == 0x01; } }
         public bool PersistOc16K { get { return PersistActive && (PersistFlags & 0x08) != 0; } }
         public bool PersistFrameSyncOff { get { return PersistActive && (PersistFlags & 0x10) != 0; } }
+        public bool Persist16KAsync { get { return PersistActive && (PersistFlags & 0x18) == 0x18; } }
 
         public int ActualSensorFps()
         {
             if (!Valid) return 0;
-            if (Is16KActive) return 16000;
+            if (Is16KActive || Is16KAsyncActive) return 16000;
             if (Reg24_41 == 0x11 && Reg6_57 == 0x64) return 8000;
             if (Reg24_41 == 0x12 && Reg6_57 == 0x32) return 4000;
             if (Reg24_41 == 0x13 || Reg24_41 == 0x14) return 2000;
@@ -106,8 +146,10 @@ namespace ViperConfig4
         public string ModeSummary(bool zh)
         {
             if (!Valid) return zh ? "未读取（需要 Livehook 固件）" : "Unavailable (Livehook required)";
+            if (Is16KAsyncActive)
+                return zh ? "16K 异步高响应模式（b24:41=10 · 帧同步关 · 断电持久）" : "16K Async High-Response (b24:41=10 · FS OFF)";
             if (Reg24_40 == 0x00 && Reg24_46 == 0x00)
-                return zh ? "④ 自由高响应模式（类 V3 冲劲 · 随时可一键切回）" : "Free High-Response Mode (Async)";
+                return zh ? "④ 自由高响应模式（8K 异步 · 类 V3 冲劲）" : "Free High-Response Mode (8K Async)";
             if (Reg24_41 == 0x10 && Reg24_46 == 0x80 && Reg24_40 == 0x41)
                 return zh ? "③ 16K 高频跟手模式（高频帧同步已激活）" : "16K High-Freq Frame Sync Active";
             if (Reg24_41 == 0x11 && Reg24_46 == 0x80 && Reg6_57 == 0x64)
@@ -580,6 +622,83 @@ namespace ViperConfig4
             return false;
         }
 
+        public static bool Is16KAsyncFirmware(string fwVer)
+        {
+            if (string.IsNullOrEmpty(fwVer)) return false;
+            return FirmwareManager.CompareVersion(fwVer, "1.09.90") >= 0;
+        }
+
+        /// <summary>
+        /// 正式版 16K 异步开关门禁（纯函数，可供 --selftest 单测）：
+        /// 仅在 8000 Hz + Livehook + 支持 16K 异步的新固件 (>= 1.09.90 / 1.10.00+) 下允许写入 flags &amp; 0x18 == 0x18。
+        /// </summary>
+        public static bool CanEnable16KAsync(int pollingHz, bool hookActive, bool persistSupported, string fwVer, bool zh, out string rejectReason)
+        {
+            rejectReason = "";
+            if (!hookActive || !persistSupported)
+            {
+                rejectReason = zh ? "需要刷入持久化 Livehook 固件后才可开启 16K 异步。" : "Persistent Livehook firmware required for 16K Async.";
+                return false;
+            }
+            if (!Is16KAsyncFirmware(fwVer))
+            {
+                rejectReason = string.Format(zh
+                    ? "当前鼠标固件 v{0} 暂不支持 16K 异步（旧版固件帧同步关与 16K 互斥），请升级至 v1.10.00+ 固件后使用。"
+                    : "Current FW v{0} does not support 16K Async (requires v1.10.00+).", fwVer);
+                return false;
+            }
+            if (pollingHz != 8000)
+            {
+                rejectReason = string.Format(zh
+                    ? "16K 异步仅允许在 8000 Hz 回报率下开启（当前 {0} Hz）。"
+                    : "16K Async is only available at 8000 Hz polling (current: {0} Hz).", pollingHz);
+                return false;
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// 16K 异步专用持久化写入（独立于默认互斥的 WritePersistentSensor）：
+        /// 允许同时写入 flags bit4 (frameSyncOff=1) 与 bit3 (oc16k=1) 即 0x18 到板载 8B 持久槽，并经 op=4 读回核对。
+        /// </summary>
+        public bool WritePersistentSensor16KAsync(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB, byte fpsOverride)
+        {
+            if (fpsOverride > 4) fpsOverride = 0;
+            byte flags = (byte)((disableRest ? 1 : 0) | (angleSnap ? 2 : 0) | (downshift ? 4 : 0) | 0x18);
+            byte dz = (byte)(deadzone & 0x3F);
+            byte[] o; int st;
+            if (!Exchange(MOUSE_TX, 11, 0x86, new byte[] { 3, flags, dz, landA, landB, fpsOverride }, 6, out o, out st))
+                return false;
+            Thread.Sleep(60);
+            bool act; byte rf, rdz, rla, rlb, rfps;
+            return ReadPersistentSensor(out act, out rf, out rdz, out rla, out rlb, out rfps) &&
+                   act && rf == flags && rdz == dz && rla == landA && rlb == landB;
+        }
+
+        /// <summary>
+        /// 通过 op=2 真实 SPI 读取 5 个核心帧同步/锁相寄存器（b24:40 / b24:41 / b24:46 / b6:57 / b6:53）。
+        /// </summary>
+        public bool ReadLiveLockRegs(out LiveLockRegs regs)
+        {
+            regs = new LiveLockRegs();
+            byte b40, b41, b46, b657, b653;
+            if (!SpiRead(24, 0x40, out b40) ||
+                !SpiRead(24, 0x41, out b41) ||
+                !SpiRead(24, 0x46, out b46) ||
+                !SpiRead(6, 0x57, out b657) ||
+                !SpiRead(6, 0x53, out b653))
+            {
+                return false;
+            }
+            regs.Valid = true;
+            regs.B24_40 = b40;
+            regs.B24_41 = b41;
+            regs.B24_46 = b46;
+            regs.B6_57 = b657;
+            regs.B6_53 = b653;
+            return true;
+        }
+
         public bool WritePersistentSensor(bool disableRest, bool angleSnap, bool downshift, byte deadzone, byte landA, byte landB)
         {
             return WritePersistentSensor(disableRest, angleSnap, downshift, deadzone, landA, landB, false, false);
@@ -843,7 +962,10 @@ namespace ViperConfig4
                 }
                 else
                 {
-                    ok &= WritePersistentSensor(true, keepAngle, downshift, targetDz, landA, landB, keepOc16k, keepFsOff, keepFps);
+                    if (keepOc16k && keepFsOff)
+                        ok &= WritePersistentSensor16KAsync(true, keepAngle, downshift, targetDz, landA, landB, keepFps);
+                    else
+                        ok &= WritePersistentSensor(true, keepAngle, downshift, targetDz, landA, landB, keepOc16k, keepFsOff, keepFps);
                 }
             }
             else
@@ -857,11 +979,11 @@ namespace ViperConfig4
             return ok;
         }
 
-        // 独立切换帧同步与 16K 高频锁相（保持当前死区/落地平滑/其他开关不变，并写入板载 Flash）
-        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000)
+        // 独立切换帧同步与 16K（新固件 >=1.09.90/1.10.00+ 支持 8K 下同时开启 16K 异步 flags=0x18；旧固件保持互斥）
+        public bool ApplyFrameSyncAnd16K(SensorTelemetry cur, bool frameSyncOn, bool oc16k, bool isV7, bool zh, out string detail, int curPollingHz = 8000, bool supports16KAsync = false)
         {
             detail = "";
-            if (!frameSyncOn) oc16k = false;
+            if (!frameSyncOn && !supports16KAsync) oc16k = false;
             int effectiveHz = oc16k ? 8000 : (curPollingHz > 0 ? curPollingHz : 8000);
             bool ok = true;
             bool disRest = cur.Valid ? cur.DisableRest : true;
@@ -886,13 +1008,24 @@ namespace ViperConfig4
                 string lockNote = baseNote;
                 bool lockedNow = baseLocked && CheckLockHealthy(effectiveHz, finalFps, finalFps, out lockNote, zh);
                 string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
-                                   : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
+                                   : (zh ? "（当前 v1.06 仅本次有效，刷入新版固件可重启保持）" : " (live only on v1.06; update FW to persist)");
                 if (!lockedNow)
                     detail = (zh ? "帧同步设置已写入板载；" : "Frame Sync saved to Flash; ") + lockNote;
                 else if (oc16k)
-                    detail = (zh ? "帧同步已开 · 16K 高频已开启" : "Frame Sync ON · 16K Active") + tail;
+                    detail = (zh ? "帧同步已开 · 16K 锁相已开启" : "Frame Sync ON · 16K Lock Active") + tail;
                 else
                     detail = (zh ? "帧同步已开启（8K 锁相）" : "Frame Sync ON (8K Lock)") + tail;
+            }
+            else if (oc16k && supports16KAsync)
+            {
+                // 16K 异步（持久槽 flags | 0x18，由冷启动 Mode A 末尾单次独占窗口重放 b24:41=0x10 + 关帧同步）
+                if (cur.PersistSupported)
+                    ok &= WritePersistentSensor16KAsync(disRest, angSnap, downsh, dz, landA, landB, cur.PersistFpsOverride);
+                else
+                    ok = false;
+                detail = ok
+                    ? (zh ? "16K 异步已写入板载持久槽（请拔线断电 ≥5 秒重启生效）" : "16K Async saved to Flash (power-cycle OFF 5+s to take effect)")
+                    : (zh ? "写入 16K 异步持久槽失败，请唤醒鼠标后重试。" : "Failed writing 16K Async persistent slot.");
             }
             else
             {
@@ -904,9 +1037,9 @@ namespace ViperConfig4
                 ok &= SpiWrite(7, 0x40, 0x41);
                 ok &= SpiWriteVerified(6, 0x53, 0x01);
                 ok &= SpiWrite(7, 0x40, 0x40);
-                string tail = isV7 ? (zh ? "（已写入板载，重启有效）" : " (saved to Flash — persists reboot)")
-                                   : (zh ? "（当前 v1.06 仅本次有效，刷入 v1.07.00 可重启保持）" : " (live only on v1.06; update to v1.07.00 to persist)");
-                detail = (zh ? "帧同步已关闭（自由异步 · 类 V3 冲劲）" : "Frame Sync OFF (Free Async · V3 feel)") + tail;
+                string tail = isV7 ? (zh ? "（已写入板载，请拔线断电 ≥5 秒重启生效）" : " (saved to Flash — power-cycle OFF 5+s)")
+                                   : (zh ? "（当前 v1.06 仅本次有效，刷入新版固件可重启保持）" : " (live only on v1.06; update FW to persist)");
+                detail = (zh ? "帧同步已关闭（8K 异步 · 类 V3 冲劲）" : "Frame Sync OFF (8K Async · V3 feel)") + tail;
             }
             return ok;
         }
@@ -993,8 +1126,12 @@ namespace ViperConfig4
                         }
                         else
                         {
-                            ok &= WritePersistentSensor(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
-                                (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.Is16KActive, !ts.FrameSyncEnabled, ts.PersistFpsOverride);
+                            if (ts.Persist16KAsync || ts.Is16KAsyncActive)
+                                ok &= WritePersistentSensor16KAsync(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
+                                    (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.PersistFpsOverride);
+                            else
+                                ok &= WritePersistentSensor(ts.DisableRest, ts.AngleSnapping == 1, ts.CpiDownshift,
+                                    (byte)ts.DeadzoneRaw, ts.Reg12_4D, ts.Reg24_54, ts.Is16KActive, !ts.FrameSyncEnabled, ts.PersistFpsOverride);
                         }
                     }
                     if (!cs.PersistSupported || !ts.PersistActive)
@@ -1194,7 +1331,7 @@ namespace ViperConfig4
         }
 
         // 从板载 RAM 持久化槽 + 当前轮询率无侵入推导 SensorTelemetry（零 SPI 访问，不触发 WAKE/SLEEP）
-        static void PopulateTelemetryFromPersist(SensorTelemetry t, int pollingHz)
+        public static void PopulateTelemetryFromPersist(SensorTelemetry t, int pollingHz)
         {
             if (t.PersistActive)
             {
@@ -1225,7 +1362,12 @@ namespace ViperConfig4
                 if (ovFps > effFps) effFps = ovFps;
             }
 
-            if (t.PersistActive && (t.PersistFlags & 0x10) != 0 && effFps >= 8000)
+            if (t.PersistActive && (t.PersistFlags & 0x18) == 0x18 && effFps >= 8000)
+            {
+                // 16K 异步（flags bit4=1 && bit3=1，仅在 8K Mode A 下生效）
+                t.Reg24_40 = 0x00; t.Reg24_41 = 0x10; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;
+            }
+            else if (t.PersistActive && (t.PersistFlags & 0x10) != 0 && effFps >= 8000)
             {
                 // 自由异步（仅在 8K Mode A 下生效，不干扰 4K/2K/1K！）
                 t.Reg24_40 = 0x00; t.Reg24_41 = 0x11; t.Reg24_46 = 0x00; t.Reg6_53 = 0x01; t.Reg6_57 = 0x64;

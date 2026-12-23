@@ -4,6 +4,49 @@
 
 ---
 
+## [v1.16.00-rc1（占位号，待正式定号）] - 2026-12-23（驱动 v1.16.00-rc1 + 固件 v1.10.00 · 正式解锁「16K 异步」+ 实时 SPI/持久槽并排核对 + 窄窗高 DPI 修复）
+
+> **版本号占位提示**：本条目中的驱动 `v1.16.00-rc1`、固件 `v1.10.00` 与原厂回滚包 `v1.10.99` 均为**发布候选（RC）占位号**，最终正式版本号待发布前统一拍板替换（支持从 `v1.04.01` 原厂、`v1.09.00` 正式版及 `v1.09.90` 实验版直接一步升级，并可随时一步回滚原厂 `v1.04.01`）。  
+> **向下兼容**：若暂不刷入新版固件，本版驱动仍 100% 兼容 `v1.09.00` 固件（在 `v1.09.00` 下维持帧同步与 16K 互斥，不开启 16K 异步）。
+
+### 一、正式支持 8000 Hz「16K 异步（关闭帧同步 + 16K 高频扫描）」
+- **固件补丁升级（`PatchBuilderV7.cs` → 占位 `v1.10.00`，回滚包占位 `v1.10.99`）**：
+  - 在 `apply_persistent_cfg` 的 `frameSyncOff` 分支内，当持久化槽满足 `flags & 0x18 == 0x18`（即同时开启 16K 高频 `bit3` 与关闭帧同步 `bit4`）且处于 8K Mode A 锁相入口（`b24:40 == 0x41 && b24:41 == 0x11`）时，写入 `b24:40=0x00 / b24:41=0x10 / b24:46=0x00 / b6:53=0x01`，在关闭硬件帧同步的同时保持 `0x10`（16K 高频扫描）；仍完整保留 `b24:40 == 0x41 && b24:41 == 0x11` 的 8K 门禁，绝不误触 4K/2K/1K 分频档位。
+  - 修复 `op_persist_write` 清槽仅清前 4 字节的问题，改为**一次清零全部 8 字节**（`Block_A102 +0x34..+0x3B`），杜绝残留 `fpsOverride` 或标志位。
+  - 严格零越界红线：RISC-V 核心区间与 Bootloader `0` 字节改动，仅更新 ARM payload、`img_size` 与 `SHA-256 TLV`；配套回滚包内嵌 100% 逐字节原厂 `v1.04.01`。
+- **驱动正式交互统一（移除实验标识，双开关正交解耦）**：
+  - 性能页原有的 **「硬件帧同步」** 与 **「16K 高频扫描」** 两颗开关在 `8000 Hz + 新版固件` 下完全独立正交：关闭帧同步 + 开启 16K = **16K 异步（持久槽 `flags | 0x18`）**；修改 4 档手感组合或 `Ctrl+Z` 撤销/重做时自动保留当前 16K 异步状态，不再误覆写。
+  - 顶栏 Hero KPI、性能页与传感页状态文案统一显示 **「16K 异步」**（`00 10 00 64 01`）；首次切入 16K 异步前与保存后均弹出明确说明，提示**拔线并将底部开关拨至 OFF 断电 ≥ 5 秒后重启生效**。
+  - 兼容 `v1.09.00` 旧固件：检测到旧固件时自动保持帧同步与 16K 互斥，并给出升级固件提示；低于 `8000 Hz` 回报率时继续严禁开启 16K 与手动关帧同步。
+
+### 二、传感页「实时寄存器与板载持久槽核对」与可选「回到上一正式版」
+- **真实 SPI vs 持久槽并排核对**：传感页新增正式版核对卡片，提供 **「🔍 读回实时寄存器」**（触发底层 `op=2` 真实 SPI 读回 `b24:40 / b24:41 / b24:46 / b6:57 / b6:53`）与 **「复制核对」** 按钮，左右并排（窄窗自动上下堆叠）对比当前传感器实际运行寄存器与板载持久槽（`op=4`）推导预期值，一眼确认 16K 异步（`00 10 00 64 01`）是否已真正生效。
+- **manifest 驱动的可选「回到上一正式版」**：固件页支持在清单附加历史正式版更新器时自动显示安全两步回切按钮（先清空板载高级设置 → 刷原厂回滚包至 `1.04.01` → 等待确认枚举 → 再刷上一正式版），常规单版发布包自动隐藏不占体积。
+
+### 三、960×640 窄窗与 125%/150% 高 DPI 缩放排版修复
+- 修复 `960×640` 窗口及 Windows `125% / 150%` 缩放下顶部设备下拉框与固件/电池胶囊截断、顶部第二行信息条挤压、以及性能页右侧「板载 DPI 档位」与「抬起落地高度（LOD）」裁切露白边和出现异常滚动条的问题；新增传感页核对卡片与固件页按钮均完整接入自适应重排。
+
+### 四、⚠️「16K 异步」使用风险与异常自救方法（必读）
+- **已知特性与潜在风险**：开启「16K 异步」后传感器脱离 8K USB 帧同步锁相，在极少数特定表面、垫面或高频移动工况下，理论上可能出现轻微拍频抖动或光标异常/无响应。
+- **如果开启后出现指针异常或光标卡死，请按以下步骤恢复（注意：因写入了板载持久槽，仅拔线断电无法自动关闭 16K 异步）**：
+  1. **首选方法（键盘或备用鼠标）**：用键盘（`Tab` / 方向键 / 回车）或另一只鼠标打开 `ViperConfig4.exe`，在「性能」页重新打开 **「硬件帧同步」** 或关闭 **「16K 高频扫描」** 并点击保存（或直接在「固件与更新」页点击 **「清空板载高级设置」**），随后**拔线并将鼠标底部开关拨至 OFF 断电 ≥ 5 秒**，重新上电即完全恢复。
+  2. **兜底方法（无损回滚原厂）**：用 USB 数据线直连电脑，打开「固件与更新」页运行配套的 **`StockRollback` 原厂回滚包**，刷回纯原厂 `v1.04.01` 固件（原厂 DPI / 回报率 / LOD / 角度 / 按键映射均会保留）。
+
+---
+
+### English Changelog (Driver `v1.16.00-rc1` [Placeholder] + Firmware `v1.10.00` [Placeholder])
+
+> **Placeholder Version Notice**: `v1.16.00-rc1` (driver), `v1.10.00` (firmware), and `v1.10.99` (stock rollback) are release-candidate placeholders pending final version lock. Fully backward-compatible with `v1.09.00` firmware (retaining mutual exclusion until upgraded).
+
+- **Official 8000 Hz "16K Async" Support (Frame Sync OFF + 16K High-Freq)**:
+  - Firmware (`PatchBuilderV7.cs`): When persistent `flags & 0x18 == 0x18` inside the 8K Mode A gate (`b24:40 == 0x41 && b24:41 == 0x11`), writes `b24:40=0x00 / b24:41=0x10 / b24:46=0x00 / b6:53=0x01`; `op_persist_write` clear path now zeroes all 8 bytes (`+0x34..+0x3B`). Zero bytes modified in RISC-V core or Bootloader.
+  - Driver: Removed experimental labels; the **Frame Sync** and **16K High-Freq** toggles on the Performance page now operate orthogonally at `8000 Hz` on compatible firmware (with clear power-cycle ≥5 s notice and recovery instructions). Quick presets and Undo/Redo preserve active 16K Async state.
+- **Live SPI vs. Persistent Slot Side-by-Side Verification**: Added a permanent verification card on the Sensor page to read live SPI registers (`op=2`) side-by-side against the onboard persistent slot (`op=4`) with one-click copy.
+- **Narrow Window & High-DPI Layout Fixes**: Resolved truncation, overlapping badges, and clipped DPI/LOD cards at `960×640` and `125%/150%` Windows scaling.
+- **Risk & Recovery Notice**: Because 16K Async is persisted in onboard Flash, **a simple power-cycle will not disable it** if tracking stalls or feels abnormal. Use keyboard navigation or a second mouse to turn Frame Sync back ON / disable 16K (or click **Clear Adv. Settings** on the Firmware page) and power-cycle OFF for ≥5 s, or flash the included `StockRollback` updater to return to byte-exact stock `v1.04.01`.
+
+---
+
 ## [v1.15.00] - 2026-12-22（驱动 v1.15.00 · 兼容固件 v1.09.00，无需重刷 · 全新可自定义暗黑 UI + 三项核心防呆修复）
 
 > **老用户必读（无需重刷固件）**：本版本为**纯驱动端更新（驱动 `v1.15.00`）**，**100% 兼容现有的 `v1.09.00` 固件**与 **`v1.09.01` 原厂回滚包**（未改动固件补丁、未改动回滚包、未改动清空持久区底层逻辑）。已经刷过 `v1.09.00` 固件的玩家直接替换新版 `ViperConfig4.exe` 即可使用，无需重刷固件！

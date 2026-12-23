@@ -382,9 +382,11 @@ namespace ViperConfig4
                 _cardWinEpp.Height = Math.Max(88, 48 + Math.Max(eppTextH, forceH) + 12);
             }
 
-            // --- Page 1: 传感器精调（预设刻度滑轨全宽拉伸） ---
+            // --- Page 1: 传感器精调（预设刻度滑轨 + 实时寄存器核对 + 无线 LED 纵向自适应排布） ---
+            int p1Y = 0;
             if (_cardFeelAdv != null)
             {
+                _cardFeelAdv.Top = p1Y;
                 _cardFeelAdv.Width = w;
                 if (_lblHookNotice != null) _lblHookNotice.Width = Math.Max(200, w - 380);
                 if (_btnToggleDev != null) _btnToggleDev.Left = w - 348;
@@ -393,9 +395,55 @@ namespace ViperConfig4
                 if (_lblLandVal != null) _lblLandVal.Left = w - 270;
                 if (_sldDeadzone != null) _sldDeadzone.Width = w - 32;
                 if (_sldLanding != null) _sldLanding.Width = w - 32;
+                p1Y = _cardFeelAdv.Bottom + 14;
+            }
+            if (_cardLiveCheck != null)
+            {
+                _cardLiveCheck.Left = 0;
+                _cardLiveCheck.Top = p1Y;
+                _cardLiveCheck.Width = w;
+                int innerW = Math.Max(200, w - 32);
+                int curY = 48;
+                int btnH = Math.Max(32, (int)Math.Round(32f * scale));
+                int copyW = (_btnCopyLiveRegs != null) ? Math.Max(92, MeasureTextSize(_btnCopyLiveRegs.Text, _btnCopyLiveRegs.Font).Width + 20) : 96;
+                if (_btnReadLiveRegs != null) { _btnReadLiveRegs.Location = new Point(16, curY); _btnReadLiveRegs.Size = new Size(Math.Max(180, innerW - copyW - 10), btnH); }
+                if (_btnCopyLiveRegs != null) { _btnCopyLiveRegs.Location = new Point(w - 16 - copyW, curY); _btnCopyLiveRegs.Size = new Size(copyW, btnH); }
+                curY += btnH + 8;
+
+                bool sideBySide = innerW >= (int)(620 * Math.Min(1.25f, scale));
+                if (sideBySide)
+                {
+                    int colGap = 10;
+                    int colW = (innerW - colGap) / 2;
+                    int hL = (_lblLiveRegsCol != null) ? TextRenderer.MeasureText(_lblLiveRegsCol.Text, _lblLiveRegsCol.Font, new Size(colW - 16, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 16 : 60;
+                    int hR = (_lblPersistRegsCol != null) ? TextRenderer.MeasureText(_lblPersistRegsCol.Text, _lblPersistRegsCol.Font, new Size(colW - 16, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 16 : 60;
+                    int colH = Math.Max(60, Math.Max(hL, hR));
+                    if (_lblLiveRegsCol != null) { _lblLiveRegsCol.Location = new Point(16, curY); _lblLiveRegsCol.Size = new Size(colW, colH); }
+                    if (_lblPersistRegsCol != null) { _lblPersistRegsCol.Location = new Point(16 + colW + colGap, curY); _lblPersistRegsCol.Size = new Size(innerW - colW - colGap, colH); }
+                    curY += colH + 8;
+                }
+                else
+                {
+                    int hL = (_lblLiveRegsCol != null) ? Math.Max(54, TextRenderer.MeasureText(_lblLiveRegsCol.Text, _lblLiveRegsCol.Font, new Size(innerW - 16, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 16) : 54;
+                    if (_lblLiveRegsCol != null) { _lblLiveRegsCol.Location = new Point(16, curY); _lblLiveRegsCol.Size = new Size(innerW, hL); curY += hL + 6; }
+                    int hR = (_lblPersistRegsCol != null) ? Math.Max(54, TextRenderer.MeasureText(_lblPersistRegsCol.Text, _lblPersistRegsCol.Font, new Size(innerW - 16, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height + 16) : 54;
+                    if (_lblPersistRegsCol != null) { _lblPersistRegsCol.Location = new Point(16, curY); _lblPersistRegsCol.Size = new Size(innerW, hR); curY += hR + 8; }
+                }
+
+                if (_lblAsyncSafetyHint != null)
+                {
+                    Size hsz = TextRenderer.MeasureText(_lblAsyncSafetyHint.Text, _lblAsyncSafetyHint.Font, new Size(innerW, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                    int hintH = Math.Max(28, hsz.Height + 6);
+                    _lblAsyncSafetyHint.Location = new Point(16, curY);
+                    _lblAsyncSafetyHint.Size = new Size(innerW, hintH);
+                    curY += hintH;
+                }
+                _cardLiveCheck.Height = curY + 12;
+                p1Y = _cardLiveCheck.Bottom + 14;
             }
             if (_cardLed != null)
             {
+                _cardLed.Top = p1Y;
                 _cardLed.Width = w;
                 int ledColW = Math.Max(160, (w - 32 - 32) / 3);
                 for (int i = 0; i < 3; i++)
@@ -404,9 +452,19 @@ namespace ViperConfig4
                     if (_lblLedTitles[i] != null) _lblLedTitles[i].Left = lx;
                     if (_cmbLeds[i] != null) { _cmbLeds[i].Left = lx; _cmbLeds[i].Width = ledColW; }
                 }
+                p1Y = _cardLed.Bottom + 14;
             }
-            if (_cardTel != null) _cardTel.Width = w;
-            if (_cardDbg != null) _cardDbg.Width = w;
+            if (_cardTel != null)
+            {
+                _cardTel.Top = p1Y;
+                _cardTel.Width = w;
+                if (_cardTel.Visible) p1Y = _cardTel.Bottom + 14;
+            }
+            if (_cardDbg != null)
+            {
+                _cardDbg.Top = p1Y;
+                _cardDbg.Width = w;
+            }
 
             // --- Page 2: 动态与角度（曲线画布随宽高拉伸） ---
             if (_cardAngle != null)
@@ -483,6 +541,19 @@ namespace ViperConfig4
                     fwBtns[bi].Left = left;
                     fwBtns[bi].Width = (bi == fwBtns.Length - 1) ? Math.Max(120, w - 16 - left) : fwBtnW;
                 }
+                int warnTop = 402;
+                if (_btnReturnPrevStable != null && _btnReturnPrevStable.Visible)
+                {
+                    _btnReturnPrevStable.Location = new Point(16, 404);
+                    _btnReturnPrevStable.Size = new Size(w - 32, 38);
+                    warnTop = 450;
+                }
+                if (_lblFwFlashWarn != null)
+                {
+                    _lblFwFlashWarn.Location = new Point(16, warnTop);
+                    _lblFwFlashWarn.Width = w - 32;
+                }
+                _cardFwUpd.Height = warnTop + 32;
             }
 
             // --- Page 6: 独立「设置」页（宽窗双栏 / 窄窗或高缩放自动单列） ---
@@ -1090,6 +1161,70 @@ namespace ViperConfig4
             });
             p.Controls.Add(cAdv);
 
+            // Card 1b：实时 SPI 寄存器 vs 板载持久槽并排核对（用于验证 16K 异步 / 锁相 / 8K 异步断电生效状态）
+            _cardLiveCheck = new CardPanel
+            {
+                Location = new Point(0, 290),
+                Size = new Size(CARD_W, 198),
+                CardTitle = L("实时寄存器与板载持久槽核对", "Live SPI vs Onboard Persist Check"),
+                CardSubtitle = L("点击「读回实时寄存器」通过真实 SPI (op=2) 与持久槽 (op=4) 并排比对", "Compare live SPI registers (op=2) side-by-side against onboard Flash slot (op=4)")
+            };
+            _btnReadLiveRegs = MakeMiniBtn(L("🔍 读回实时寄存器（真实 SPI op=2 vs 持久槽 op=4）", "🔍 Read Live Registers (SPI op=2 vs Persist op=4)"), new Point(16, 48), CARD_W - 138);
+            _btnReadLiveRegs.Height = 32;
+            _btnReadLiveRegs.BackColor = UiTheme.CyanSoft;
+            _btnReadLiveRegs.ForeColor = UiTheme.Cyan;
+            _btnReadLiveRegs.FlatAppearance.BorderColor = UiTheme.Cyan;
+            _btnReadLiveRegs.Font = new Font("Microsoft YaHei UI", 8.8f, FontStyle.Bold);
+            _btnReadLiveRegs.Click += (s, e) => RunSideBySideRegReadback();
+
+            _btnCopyLiveRegs = MakeMiniBtn(L("复制核对", "Copy"), new Point(CARD_W - 112, 48), 96);
+            _btnCopyLiveRegs.Height = 32;
+            _btnCopyLiveRegs.Click += (s, e) => {
+                try
+                {
+                    string txt = (_lblLiveRegsCol != null ? _lblLiveRegsCol.Text : "") + "\r\n---\r\n" + (_lblPersistRegsCol != null ? _lblPersistRegsCol.Text : "");
+                    Clipboard.SetText(txt);
+                    SetStatus(L("✓ 已复制「实时寄存器 vs 持久槽」核对结果到剪贴板", "✓ Copied Live vs Persist comparison"), UiTheme.Accent);
+                }
+                catch { }
+            };
+
+            _lblLiveRegsCol = new Label
+            {
+                Location = new Point(16, 88),
+                Size = new Size((CARD_W - 42) / 2, 62),
+                BackColor = UiTheme.Bg,
+                ForeColor = UiTheme.Muted,
+                Padding = new Padding(8, 6, 8, 6),
+                Font = new Font("Consolas", 8.7f, FontStyle.Bold),
+                Text = L("[实时 SPI 寄存器 · op=2]\r\n尚未读取（点击上方「读回实时寄存器」读取真实硬件值）", "[Live SPI Regs · op=2]\r\nNot read yet (click Read Live Registers above)")
+            };
+
+            _lblPersistRegsCol = new Label
+            {
+                Location = new Point(26 + (CARD_W - 42) / 2, 88),
+                Size = new Size((CARD_W - 42) / 2, 62),
+                BackColor = UiTheme.Bg,
+                ForeColor = UiTheme.Muted,
+                Padding = new Padding(8, 6, 8, 6),
+                Font = new Font("Consolas", 8.7f, FontStyle.Bold),
+                Text = L("[板载持久槽 · op=4]\r\n等待连接读取", "[Onboard Persist Slot · op=4]\r\nWaiting for connection")
+            };
+
+            _lblAsyncSafetyHint = new Label
+            {
+                Location = new Point(16, 158),
+                Size = new Size(CARD_W - 32, 30),
+                ForeColor = UiTheme.Warn,
+                Font = new Font("Microsoft YaHei UI", 8.1f),
+                Text = L(
+                    "安全提示：在「性能」页 8K 下可同时关闭帧同步并开启 16K（即 16K 异步），改完须拔线断电 ≥5 秒生效。若个别环境出现异常/光标不动，单靠断电无法清除持久槽，请用键盘或备用鼠标重新打开帧同步/关 16K，或在「固件」页点「清空板载高级设置」后再断电 ≥5 秒，或运行原厂回滚包恢复。",
+                    "Safety: At 8K in Perf tab, turning Frame Sync OFF + 16K ON enables 16K Async (power-cycle OFF 5+s to apply). If the sensor freezes, power-cycling alone will NOT clear Flash — use keyboard/backup mouse to turn it OFF, click 'Clear Adv. Settings' in FW tab + power-cycle 5+s, or run StockRollback.")
+            };
+
+            _cardLiveCheck.Controls.AddRange(new Control[] { _btnReadLiveRegs, _btnCopyLiveRegs, _lblLiveRegsCol, _lblPersistRegsCol, _lblAsyncSafetyHint });
+            p.Controls.Add(_cardLiveCheck);
+
             // Card 2：无线接收器 3 路独立 LED
             _cardLed = new CardPanel
             {
@@ -1345,7 +1480,7 @@ namespace ViperConfig4
                 Location = new Point(0, 0),
                 Size = new Size(CARD_W, 126),
                 CardTitle = L("当前设备实时固件版本", "Live Device Firmware Version"),
-                CardSubtitle = L("每次连接与刷新自动读取硬件真实版本 · 驱动 v1.15.00 兼容固件 v1.09.00，无需重刷", "Auto-queried on connect · Driver v1.15.00 compatible with FW v1.09.00 (no reflash needed)")
+                CardSubtitle = L("每次连接与刷新自动读取硬件真实版本 · 刷入 v1.10.00+ 固件即可支持 16K 异步（兼容旧版 v1.09.00）", "Auto-queried on connect · FW v1.10.00+ unlocks 16K Async (compatible with v1.09.00)")
             };
             _cardFwCur = cCur;
             _lblFwCurBig = new Label { Location = new Point(16, 48), Size = new Size(640, 30), Font = new Font("Segoe UI", 14f, FontStyle.Bold), ForeColor = UiTheme.Accent, Text = L("鼠标固件: 等待检测...", "Mouse FW: Detecting...") };
@@ -1481,7 +1616,23 @@ namespace ViperConfig4
                     SetStatus(L("✓ %TEMP% 无更新器残留，且已清除更新器源文件只读属性。", "✓ No updater temp residue found; source read-only attributes cleared."), UiTheme.Accent);
             };
 
-            var lblFlashWarn = new Label
+            _btnReturnPrevStable = new Button
+            {
+                Text = L("↩ 回到上一正式版固件", "↩ Return to Previous Stable FW"),
+                Location = new Point(16, 404),
+                Size = new Size(CARD_W - 32, 38),
+                BackColor = UiTheme.CyanSoft,
+                ForeColor = UiTheme.Cyan,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Microsoft YaHei UI", 9.0f, FontStyle.Bold),
+                Cursor = Cursors.Hand,
+                Visible = false
+            };
+            _btnReturnPrevStable.FlatAppearance.BorderColor = UiTheme.Cyan;
+            _btnReturnPrevStable.FlatAppearance.BorderSize = 1;
+            _btnReturnPrevStable.Click += (s, e) => RunReturnToPreviousStable();
+
+            _lblFwFlashWarn = new Label
             {
                 Location = new Point(16, 402),
                 Size = new Size(CARD_W - 32, 22),
@@ -1492,7 +1643,7 @@ namespace ViperConfig4
 
             cUpd.Controls.AddRange(new Control[] {
                 _txtManifestUrl, _btnCheckUpdate, _btnOpenOfficial, _lblFwCheckResult,
-                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp, lblFlashWarn
+                _cmbReleases, _lblFwSha, _txtChangelog, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp, _btnReturnPrevStable, _lblFwFlashWarn
             });
             p.Controls.Add(cUpd);
         }

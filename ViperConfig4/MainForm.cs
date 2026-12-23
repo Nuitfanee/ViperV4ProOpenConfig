@@ -98,8 +98,10 @@ namespace ViperConfig4
         Label _lblLodLiftVal, _lblLodLandVal;
         NumericUpDown _numSleep, _numLowBat;
 
-        // Page 1: 传感器精调 & LED & 开发者寄存器
-        CardPanel _cardLed, _cardTel, _cardDbg;
+        // Page 1: 传感器精调 & 实时寄存器核对 & LED & 开发者寄存器
+        CardPanel _cardLiveCheck, _cardLed, _cardTel, _cardDbg;
+        Button _btnReadLiveRegs, _btnCopyLiveRegs;
+        Label _lblLiveRegsCol, _lblPersistRegsCol, _lblAsyncSafetyHint;
         readonly DarkComboBox[] _cmbLeds = new DarkComboBox[3];
         Label _lblSensorMode, _lblSensorRegs, _lblHookNotice, _lblFsPersist, _lbl16kPersist;
         Label _lblDzVal, _lblLandVal;
@@ -145,9 +147,9 @@ namespace ViperConfig4
         int _totalPackets = 0;
 
         // Page 5: 固件与更新中心
-        Label _lblFwCurBig, _lblFwDongle, _lblFwConnHint, _lblFwCheckResult, _lblFwSha;
+        Label _lblFwCurBig, _lblFwDongle, _lblFwConnHint, _lblFwCheckResult, _lblFwSha, _lblFwFlashWarn;
         TextBox _txtManifestUrl;
-        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp;
+        Button _btnCheckUpdate, _btnOpenOfficial, _btnDoUpdate, _btnDoRollback, _btnClearPersist, _btnCleanTemp, _btnReturnPrevStable;
         System.Windows.Forms.Timer _hotplugTimer;
         bool _fpsOverridePendingReboot = false;
         int _fpsOverridePrevActualFps = 0;
@@ -587,9 +589,12 @@ namespace ViperConfig4
                 ? string.Format(L("{0}→{1}Hz(未应用)", "{0}→{1}Hz*"), hwRate, selRate)
                 : (hwRate + " Hz");
             int fps = (_snap.Sensor != null && _snap.Sensor.Valid) ? _snap.Sensor.ActualSensorFps() : hwRate;
-            string fpsTxt = _fpsOverridePendingReboot
-                ? string.Format(L("{0} FPS(待重启)", "{0} FPS (reboot)"), fps)
-                : (fps + " FPS");
+            bool is16kAsync = (_snap.Sensor != null && _snap.Sensor.Valid && (_snap.Sensor.Is16KAsyncActive || (_snap.Sensor.Persist16KAsync && hwRate >= 8000)));
+            string fpsTxt = is16kAsync
+                ? L("16K 异步", "16K Async")
+                : (_fpsOverridePendingReboot
+                    ? string.Format(L("{0} FPS(待重启)", "{0} FPS (reboot)"), fps)
+                    : (fps + " FPS"));
             int lift = _sldLodLift != null ? _sldLodLift.Value : _snap.LodLift;
             int land = _sldLodLand != null ? _sldLodLand.Value : _snap.LodLand;
             string lodTxt = (_radLodAsym != null && _radLodAsym.Checked) ? string.Format("{0}/{1}", lift, land) : L("对称", "Sym");
@@ -677,6 +682,7 @@ namespace ViperConfig4
                     _lblFwCheckResult.Text = string.Format(L("已载入更新清单（共 {0} 个版本，最新 {1} · {2}）", "Loaded manifest ({0} release(s), latest {1})"), _manifest.Releases.Count, latest.Version, _manifest.SourceDesc);
                 }
                 ShowSelectedReleaseDetails();
+                UpdateReturnPreviousStableButton();
                 ApplyLanguage();
             }
             catch (Exception ex)
@@ -810,6 +816,136 @@ namespace ViperConfig4
                 SetStatus(L("✓ 已校验 SHA-256 并启动原厂回滚更新器，刷完建议断电 5 秒以上重启后再点「刷新」。", "✓ SHA-256 verified and stock rollback updater launched. Power-cycle OFF 5+ seconds after flashing."), UiTheme.Warn);
             else
                 SetStatus("✗ " + err, UiTheme.Err);
+        }
+
+        void UpdateReturnPreviousStableButton()
+        {
+            if (_btnReturnPrevStable == null) return;
+            var prev = FirmwareManager.FindPreviousStableRelease(_manifest);
+            bool show = (prev != null && prev.FileExists && prev.Sha256Valid);
+            if (show)
+            {
+                _btnReturnPrevStable.Text = string.Format(
+                    L("↩ 一键回到上一正式版 v{0}（自动清槽 → 回滚 1.04.01 → 确认后刷入 v{0}）",
+                      "↩ One-Click Return to Previous Stable v{0} (Clear -> Rollback 1.04.01 -> Flash v{0})"),
+                    prev.Version);
+            }
+            if (_btnReturnPrevStable.Visible != show)
+            {
+                _btnReturnPrevStable.Visible = show;
+                DoResponsiveRelayout();
+            }
+        }
+
+        void RunReturnToPreviousStable()
+        {
+            if (_previewMode) { SetStatus(L("离线预览模式下不执行刷写。", "Disabled in preview mode."), UiTheme.Warn); return; }
+            if (_presetBusy) return;
+            CheckFirmwareUpdates(true);
+            RefreshDevices(true);
+
+            var plan = FirmwareManager.PlanReturnToPreviousStable(
+                _snap != null ? _snap.FirmwareVersion : "",
+                _snap != null && _snap.Connected,
+                _snap != null ? _snap.Pid : (ushort)0,
+                _manifest, _zh);
+
+            if (plan.Action == ReturnToPreviousAction.Unavailable || plan.Action == ReturnToPreviousAction.Blocked)
+            {
+                SetStatus("✗ " + plan.Message, UiTheme.Err);
+                MessageBox.Show(this, plan.Message, L("无法回到上一正式版", "Cannot Return to Previous Stable"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (plan.Action == ReturnToPreviousAction.AlreadyTarget)
+            {
+                SetStatus("✓ " + plan.Message, UiTheme.Accent);
+                MessageBox.Show(this, plan.Message, L("已是目标版本", "Already on Target Version"), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string targetVer = plan.TargetStable.Version;
+            if (MessageBox.Show(this,
+                plan.Message + L("\r\n\r\n每一步失败都会停在安全状态，且支持断点续接。请确认已用 USB 有线直连（00E5）并退出雷云，是否继续？",
+                                 "\r\n\r\nEach step stops safely on failure and is resumable. Ensure USB cable (00E5) is connected. Continue?"),
+                string.Format(L("回到上一正式版 v{0}", "Return to Stable v{0}"), targetVer),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            _presetBusy = true;
+            try
+            {
+                bool needClear = (plan.Action == ReturnToPreviousAction.FullThreeStep || plan.Action == ReturnToPreviousAction.DirectUpgradeTarget)
+                                 && _snap != null && _snap.Connected && (_snap.HookActive || (_snap.Sensor != null && _snap.Sensor.PersistSupported));
+                if (needClear)
+                {
+                    bool cleared = false;
+                    try { cleared = _transport.ClearPersistentSensor(); } catch { }
+                    if (!cleared && MessageBox.Show(this,
+                        L("清空板载 8B 持久槽失败。选「否」安全中止检查连接；选「是」跳过清槽继续回滚。", "Failed clearing 8B slot. Choose No to stop safely, or Yes to continue."),
+                        L("清空持久槽失败", "Clear Slot Failed"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                }
+
+                if (plan.Action == ReturnToPreviousAction.FullThreeStep)
+                {
+                    _transport.Close();
+                    string rbErr;
+                    if (!FirmwareManager.LaunchUpdaterElevated(plan.RollbackToStock, out rbErr))
+                    {
+                        SetStatus("✗ " + rbErr, UiTheme.Err);
+                        MessageBox.Show(this, rbErr, L("启动回滚包失败", "Rollback Launch Failed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    while (true)
+                    {
+                        if (MessageBox.Show(this, L(
+                                "【步骤 2/3】请在弹出的原厂回滚更新器中完成刷写并关闭窗口，然后：\r\n" +
+                                "1. 拔掉 USB 线 → 底部开关 OFF 断电 ≥5 秒 → 拨回 ON 并插稳 USB 线（00E5）；\r\n" +
+                                "2. 点击「确定」自动核实读到原厂 v1.04.01 后继续刷入目标正式版。",
+                                "[Step 2/3] Finish stock rollback, unplug USB & power-cycle OFF 5+s, reconnect USB (00E5), then click OK to verify v1.04.01."),
+                            L("等待原厂回滚完成", "Waiting for Stock Rollback"), MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+                        { RefreshDevices(true); return; }
+
+                        bool verified = false;
+                        string seenVer = "-"; ushort seenPid = 0;
+                        for (int attempt = 0; attempt < 10; attempt++)
+                        {
+                            var devs = ViperTransport.Discover();
+                            DeviceEntry wired = null;
+                            for (int di = 0; di < devs.Count; di++) if (devs[di].Pid == 0x00E5) { wired = devs[di]; break; }
+                            if (wired != null && _transport.Open(wired))
+                            {
+                                var sn = _transport.ReadFullSnapshot();
+                                if (sn != null && sn.Connected)
+                                {
+                                    seenPid = sn.Pid; seenVer = sn.FirmwareVersion;
+                                    if (FirmwareManager.CompareVersion(sn.FirmwareVersion, "1.04.01") == 0) { verified = true; break; }
+                                }
+                            }
+                            System.Threading.Thread.Sleep(500);
+                            Application.DoEvents();
+                        }
+                        if (verified) break;
+                        if (MessageBox.Show(this,
+                            string.Format(L("尚未检测到有线原厂 v1.04.01（当前 PID=0x{0:X4}, FW={1}）。请确认已断电重插 USB 线后点「重试」，或「取消」安全中止。",
+                                            "v1.04.01 (00E5) not confirmed yet (PID=0x{0:X4}, FW={1}). Click Retry or Cancel."), seenPid, seenVer),
+                            L("核实原厂 v1.04.01", "Verify v1.04.01"), MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry)
+                        { RefreshDevices(true); return; }
+                    }
+                }
+
+                _transport.Close();
+                string stErr;
+                if (!FirmwareManager.LaunchUpdaterElevated(plan.TargetStable, out stErr))
+                {
+                    RefreshDevices(true);
+                    SetStatus("✗ " + stErr, UiTheme.Err);
+                    MessageBox.Show(this, stErr, L("启动目标更新器失败", "Target Updater Launch Failed"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                SetStatus(string.Format(L("✓ 已校验 SHA-256 并启动 v{0} 更新器，刷完请拔线断电 ≥5 秒重启。", "✓ Launched v{0} updater — power-cycle OFF 5+s after flashing."), targetVer), UiTheme.Accent);
+                MessageBox.Show(this,
+                    string.Format(L("✓ 已启动 v{0} 更新器！刷完后请拔线断电 ≥5 秒重启并点右上角「刷新」。", "✓ v{0} updater launched! Power-cycle OFF 5+s after flashing and click Scan."), targetVer),
+                    string.Format(L("正在刷入 v{0}", "Flashing v{0}"), targetVer), MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            finally { _presetBusy = false; }
         }
 
         // Bug ①：固件页独立「清空板载高级设置」按钮，仅清补丁 8 字节持久化槽，保留原厂 DPI / 回报率 / LOD
@@ -1696,7 +1832,7 @@ namespace ViperConfig4
         {
             _snap = new DeviceSnapshot
             {
-                Connected = true, Pid = 0x00E6, FirmwareVersion = "1.09.00", HookActive = true,
+                Connected = true, Pid = 0x00E6, FirmwareVersion = "1.10.00", HookActive = true,
                 BatteryPercent = 88, Charging = 0, PollingRateHz = 8000, ActiveStage = 2,
                 LodAsymmetric = true, LodLift = 11, LodLand = 3, SleepSeconds = 300, LowBatteryPercent = 30,
                 DynEnabled = false, DynMode = 3, DynThreshold = 0, RotationAngle = 0, CustomCurveValid = true,
@@ -1924,7 +2060,9 @@ namespace ViperConfig4
 
                     _selectedFpsMode = (isV7 && t.PersistActive) ? t.PersistFpsOverride : (byte)0;
                     HighlightFpsButtons(hookOn && isV7, actFps);
-                    _lblFpsCompare.Text = string.Format(L("实时：USB {0}Hz → 传感器 {1} FPS", "Live: USB {0}Hz → {1} FPS"), _snap.PollingRateHz, actFps);
+                    _lblFpsCompare.Text = (t.Is16KAsyncActive || (t.Persist16KAsync && _snap.PollingRateHz >= 8000))
+                        ? string.Format(L("实时：USB {0}Hz → 传感器 16K 异步", "Live: USB {0}Hz → 16K Async"), _snap.PollingRateHz)
+                        : string.Format(L("实时：USB {0}Hz → 传感器 {1} FPS", "Live: USB {0}Hz → {1} FPS"), _snap.PollingRateHz, actFps);
                 }
                 else
                 {
@@ -1933,6 +2071,7 @@ namespace ViperConfig4
                     HighlightFpsButtons(false, 0);
                     _lblFpsCompare.Text = "";
                 }
+                UpdateSideBySideRegUi(null);
 
                 _lvButtons.Items.Clear();
                 if (_snap.ButtonsValid)
@@ -2115,23 +2254,27 @@ namespace ViperConfig4
                     byte landA, landB;
                     LandingSliderToRegs(_sldLanding.Value, out landA, out landB);
                     bool can8kWrite = (_selectedRate >= 8000);
+                    bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
                     bool fsOff = can8kWrite ? !_tglFrameSync.Checked : _snap.Sensor.PersistFrameSyncOff;
                     bool fsOn = !fsOff;
-                    bool oc16k = can8kWrite && fsOn && _tglOc16k.Checked;
+                    bool oc16k = can8kWrite && (fsOn || supports16kAsync) && _tglOc16k.Checked;
                     var st = _snap.Sensor;
+                    bool cur16kAny = st.Is16KActive || st.Is16KAsyncActive;
                     bool sensorChanged = !st.Valid ||
                         _chkDisableRest.Checked != st.DisableRest ||
                         _chkAngleSnap.Checked != (st.AngleSnapping == 1) ||
                         _chkDownshift.Checked != st.CpiDownshift ||
                         dz != (byte)st.DeadzoneRaw ||
                         landA != st.Reg12_4D || landB != st.Reg24_54 ||
-                        (can8kWrite && (fsOn != st.FrameSyncEnabled || oc16k != st.Is16KActive));
+                        (can8kWrite && (fsOn != st.FrameSyncEnabled || oc16k != cur16kAny));
                     if (sensorChanged)
                     {
                         sensorWriteDone = true;
                         if (_snap.Sensor.PersistSupported)
                         {
-                            bool ok = _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, desiredFpsOverride);
+                            bool ok = (fsOff && oc16k && supports16kAsync)
+                                ? _transport.WritePersistentSensor16KAsync(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, desiredFpsOverride)
+                                : _transport.WritePersistentSensor(_chkDisableRest.Checked, _chkAngleSnap.Checked, _chkDownshift.Checked, dz, landA, landB, oc16k, fsOff, desiredFpsOverride);
                             allOk &= ok;
                             log.Add(ok ? "传感器持久化:OK" : "传感器持久化:FAIL");
                         }
@@ -2297,41 +2440,55 @@ namespace ViperConfig4
                 return;
             }
 
-            // 4) 硬件实际运行在 8000 Hz（且目标草稿也为 8000 Hz）：允许开关，并显式区分「已写入待重启」状态
+            // 4) 硬件实际运行在 8000 Hz（且目标草稿也为 8000 Hz）：
+            //    新固件 (>= 1.09.90 / 1.10.00+) 允许帧同步与 16K 正交独立（支持 16K 异步 flags=0x18）；旧固件保持互斥。
+            bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
             bool fsOn = t.FrameSyncEnabled;
-            bool ocOn = t.Is16KActive && fsOn;
+            bool is16kAsync = supports16kAsync && (t.Is16KAsyncActive || t.Persist16KAsync);
+            bool ocOn = is16kAsync || (t.Is16KActive && fsOn) || (isV7 && t.PersistOc16K && fsOn);
             bool fsEnablePendingReboot = isV7 && !t.PersistFrameSyncOff && !fsOn;
-            bool oc16kPendingReboot = isV7 && t.PersistOc16K && !t.Is16KActive;
+            bool oc16kPendingReboot = isV7 && t.PersistOc16K && !t.Is16KActive && !t.Is16KAsyncActive;
             _tglFrameSync.SetCheckedSilent(fsOn);
             _tglOc16k.SetCheckedSilent(ocOn);
             _tglFrameSync.Enabled = !rateDraftPending;
-            _tglOc16k.Enabled = !rateDraftPending && fsOn;
+            _tglOc16k.Enabled = !rateDraftPending && (fsOn || supports16kAsync);
 
-            if (fsEnablePendingReboot)
+            if (is16kAsync)
+            {
+                _lblFsPersist.Text = L("● 16K 异步（帧同步关 · 断电 ≥5 秒生效）", "● 16K Async (FS OFF · Power-cycle 5+s)");
+                _lblFsPersist.ForeColor = UiTheme.Warn;
+                _lbl16kPersist.Text = L("● 16K 异步已开启（flags=0x18 · 重启保持）", "● 16K Async ON (flags=0x18 · Persistent)");
+                _lbl16kPersist.ForeColor = UiTheme.Cyan;
+            }
+            else if (fsEnablePendingReboot)
             {
                 _lblFsPersist.Text = L("● 已写入开启 · 请断电 5 秒以上重启后生效（当前仍为异步）",
                                        "● Saved ON · Power-cycle OFF 5+s to take effect (still async)");
                 _lblFsPersist.ForeColor = UiTheme.Warn;
+                _lbl16kPersist.ForeColor = UiTheme.Cyan;
+                _lbl16kPersist.Text = t.PersistOc16K ? L("● 已写入 16K · 请断电 5 秒以上重启后生效", "● Saved 16K · Power-cycle 5+s") : L("● 当前为 8K 帧率", "● Active: 8K");
             }
             else
             {
                 _lblFsPersist.ForeColor = UiTheme.Muted;
-                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭（自由异步）", "● Reboot: OFF (Async)") : L("● 重启保持开启（8K 锁相）", "● Reboot: ON (8K Lock)"))
-                                          : (fsOn ? L("8K 锁相中", "Locked") : L("需 v1.07 持久", "v1.07 to save"));
-            }
+                _lblFsPersist.Text = isV7 ? (t.PersistFrameSyncOff ? L("● 重启保持关闭（8K 异步）", "● Reboot: OFF (8K Async)") : L("● 重启保持开启（8K 锁相）", "● Reboot: ON (8K Lock)"))
+                                          : (fsOn ? L("8K 锁相中", "Locked") : L("需升级持久固件", "Update FW to save"));
 
-            if (oc16kPendingReboot)
-            {
-                _lbl16kPersist.Text = L("● 已写入 16K · 请断电 5 秒以上重启后生效",
-                                        "● Saved 16K · Power-cycle OFF 5+s to take effect");
-                _lbl16kPersist.ForeColor = UiTheme.Warn;
-            }
-            else
-            {
-                _lbl16kPersist.ForeColor = UiTheme.Cyan;
-                _lbl16kPersist.Text = !fsOn ? L("需先开帧同步", "Need Sync ON")
-                                            : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K", "● Reboot: 16K") : L("● 当前为 8K 帧率", "● Active: 8K"))
-                                                    : (ocOn ? L("需 v1.07 持久", "v1.07 to save") : ""));
+                if (oc16kPendingReboot)
+                {
+                    _lbl16kPersist.Text = L("● 已写入 16K · 请断电 5 秒以上重启后生效", "● Saved 16K · Power-cycle OFF 5+s to take effect");
+                    _lbl16kPersist.ForeColor = UiTheme.Warn;
+                }
+                else
+                {
+                    _lbl16kPersist.ForeColor = UiTheme.Cyan;
+                    _lbl16kPersist.Text = (!fsOn && !supports16kAsync)
+                        ? L("升级 v1.10.00+ 可开 16K 异步", "Update FW to 1.10.00+ for 16K Async")
+                        : (!fsOn && supports16kAsync)
+                            ? L("可开启（即进入 16K 异步）", "Toggle ON for 16K Async")
+                            : (isV7 ? (t.PersistOc16K ? L("● 重启保持 16K 锁相", "● Reboot: 16K Lock") : L("● 当前为 8K 帧率", "● Active: 8K"))
+                                    : (ocOn ? L("需升级持久固件", "Update FW to save") : ""));
+                }
             }
         }
 
@@ -2498,40 +2655,177 @@ namespace ViperConfig4
                       "Mouse hardware is still at {0} Hz. Click Apply to switch to 8000 Hz before toggling Frame Sync / 16K."), hwRate), UiTheme.Warn);
                 return;
             }
+            bool supports16kAsync = ViperTransport.Is16KAsyncFirmware(_snap.FirmwareVersion);
             bool fsOn = _tglFrameSync.Checked;
-            if (!fsOn)
+            bool oc16k = _tglOc16k.Checked;
+            if (!fsOn && !supports16kAsync)
             {
+                oc16k = false;
                 _tglOc16k.SetCheckedSilent(false);
                 _tglOc16k.Enabled = false;
             }
             if (_previewMode)
             {
-                _tglOc16k.Enabled = fsOn;
+                _tglOc16k.Enabled = fsOn || supports16kAsync;
+                if (_snap != null && _snap.Sensor != null)
+                {
+                    _snap.Sensor.PersistActive = true;
+                    byte pf = (byte)(_snap.Sensor.PersistFlags & ~0x18);
+                    if (!fsOn) pf |= 0x10;
+                    if (oc16k) pf |= 0x08;
+                    _snap.Sensor.PersistFlags = pf;
+                    ViperTransport.PopulateTelemetryFromPersist(_snap.Sensor, _snap.PollingRateHz);
+                    BindSnapshotToUi();
+                }
                 SetStatus(L("离线预览模式下不会写入设备。", "Preview mode — no device writes."), UiTheme.Warn);
                 return;
             }
             if (!_snap.Connected || !_snap.HookActive) return;
 
+            bool entering16kAsync = (!fsOn && oc16k && supports16kAsync);
+            if (entering16kAsync)
+            {
+                string rej;
+                if (!ViperTransport.CanEnable16KAsync(_snap.PollingRateHz, _snap.HookActive, _snap.Sensor.PersistSupported, _snap.FirmwareVersion, _zh, out rej))
+                {
+                    UpdateFrameSyncControlsState();
+                    SetStatus("✗ " + rej, UiTheme.Err);
+                    MessageBox.Show(this, rej, L("无法开启 16K 异步", "Cannot Enable 16K Async"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (MessageBox.Show(this, L(
+                        "确认开启「16K 异步」模式（硬件帧同步 OFF + 16K 高频扫描 ON · flags=0x18）？\r\n\r\n" +
+                        "• 会保留你当前的死区、落地平滑、直线修正等其他手感设置；\r\n" +
+                        "• 写入板载 Flash 后，必须「拔掉 USB 线 → 底部开关拨到 OFF 断电 ≥5 秒 → 拨回 ON 重启」才会生效；\r\n" +
+                        "• 生效后可在「传感」页点击「🔍 读回实时寄存器」核对左右两栏均为 00 10 00 64 01。\r\n\r\n" +
+                        "【安全与卡死自救须知】\r\n" +
+                        "由于该设置会写入板载持久槽，如个别环境出现异常或光标不动，单靠拔线断电无法恢复！\r\n" +
+                        "此时请用键盘（Tab/回车）或备用鼠标关闭 16K / 重新打开帧同步，或在「固件」页点「清空板载高级设置」后再断电 ≥5 秒，或运行原厂回滚包恢复。",
+                        "Enable '16K Async' mode (Frame Sync OFF + 16K ON, Flash flags=0x18)?\r\n\r\n" +
+                        "• Preserves your deadzone, landing smoothing, angle snap, and downshift settings.\r\n" +
+                        "• Unplug USB & power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n" +
+                        "• Verify 00 10 00 64 01 in Sensor tab via 'Read Live Registers'.\r\n\r\n" +
+                        "[RECOVERY NOTICE] Because this writes onboard Flash, power-cycling alone will NOT recover if the sensor freezes. Use keyboard/backup mouse to toggle OFF, click 'Clear Adv. Settings' in FW tab + power-cycle 5+s, or run StockRollback."),
+                    L("确认开启 16K 异步", "Confirm 16K Async"), MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
+                {
+                    UpdateFrameSyncControlsState();
+                    return;
+                }
+            }
+
             _presetBusy = true;
             Cursor = Cursors.WaitCursor;
             var beforeSnap = _snap.Clone();
-            bool oc16k = fsOn && _tglOc16k.Checked;
             bool isV7 = ViperTransport.IsPersistV7(_snap.FirmwareVersion);
             SetStatus(L("正在切换帧同步 / 16K 状态...", "Applying Frame Sync / 16K..."), UiTheme.Warn);
             Application.DoEvents();
             try
             {
                 string detail;
-                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail, _snap.PollingRateHz);
+                bool ok = _transport.ApplyFrameSyncAnd16K(_snap.Sensor, fsOn, oc16k, isV7, _zh, out detail, _snap.PollingRateHz, supports16kAsync);
                 ReadSnapshotAndBind();
-                if (ok) PushHistory(fsOn ? (oc16k ? "开启 16K" : "开启帧同步") : "关闭帧同步", beforeSnap, _snap.Clone());
+                if (ok) PushHistory(entering16kAsync ? "开启 16K 异步" : (fsOn ? (oc16k ? "开启 16K 锁相" : "开启帧同步") : "关闭帧同步"), beforeSnap, _snap.Clone());
                 SetStatus((ok ? "✓ " : "⚠ ") + detail, ok ? UiTheme.Accent : UiTheme.Err);
+                if (ok && entering16kAsync)
+                {
+                    MessageBox.Show(this, L(
+                            "✓ 「16K 异步」已写入板载持久槽（flags=0x18，其他手感设置已保留）！\r\n\r\n" +
+                            "1. 请立即拔掉 USB 线，将鼠标底部开关拨到 OFF 断电 ≥5 秒后再拨回 ON 重启生效；\r\n" +
+                            "2. 重启后可在「传感」页点「🔍 读回实时寄存器」核对左右两栏均为 00 10 00 64 01。\r\n\r\n" +
+                            "（如遇异常卡死，单靠断电无法恢复：请用键盘/备用鼠标关开关或去「固件」页点「清空板载高级设置」再断电 5 秒，或刷原厂回滚包。）",
+                            "✓ '16K Async' saved to onboard Flash (flags=0x18)!\r\n\r\n1. Unplug USB and power-cycle bottom switch OFF for 5+ seconds to take effect.\r\n2. Verify 00 10 00 64 01 via 'Read Live Registers' in Sensor tab."),
+                        L("16K 异步已写入 · 请断电 ≥5 秒生效", "16K Async Saved — Power-Cycle 5+s"),
+                        MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
             }
             finally
             {
                 Cursor = Cursors.Default;
                 _presetBusy = false;
             }
+        }
+
+        void UpdateSideBySideRegUi(LiveLockRegs liveRegs)
+        {
+            if (_lblPersistRegsCol == null) return;
+            var t = (_snap != null && _snap.Sensor != null) ? _snap.Sensor : new SensorTelemetry();
+            bool persistOn = _snap != null && _snap.Connected && _snap.HookActive && t.Valid && t.PersistSupported;
+            if (!persistOn)
+            {
+                _lblPersistRegsCol.Text = L("[板载持久槽 · op=4]\r\n未检测到持久槽（原厂固件或未连接）", "[Onboard Persist Slot · op=4]\r\nUnavailable (stock FW or offline)");
+                _lblPersistRegsCol.ForeColor = UiTheme.Muted;
+            }
+            else
+            {
+                string expectHex = string.Format("{0:X2} {1:X2} {2:X2} {3:X2} {4:X2}", t.Reg24_40, t.Reg24_41, t.Reg24_46, t.Reg6_57, t.Reg6_53);
+                string matchNote = "";
+                if (liveRegs != null && liveRegs.Valid)
+                {
+                    bool same = (liveRegs.B24_40 == t.Reg24_40 && liveRegs.B24_41 == t.Reg24_41 &&
+                                 liveRegs.B24_46 == t.Reg24_46 && liveRegs.B6_57 == t.Reg6_57 && liveRegs.B6_53 == t.Reg6_53);
+                    matchNote = same
+                        ? L("\r\n比对：✓ 与左侧真实 SPI 寄存器完全一致", "\r\nMatch: ✓ Matches Live SPI")
+                        : L("\r\n比对：⚠ 与左侧真实 SPI 不一致（请拔线断电 ≥5 秒重启生效）", "\r\nMatch: ⚠ Differs from Live SPI (power-cycle OFF 5+s)");
+                }
+                _lblPersistRegsCol.Text = string.Format(
+                    L("[板载持久槽 · op=4]\r\nmagic={0}  flags=0x{1:X2} (FS_OFF={2}, 16K={3})\r\n期望5B：{4}  |  死区={5} 平滑={6:X2}/{7:X2} FPS={8}{9}",
+                      "[Onboard Persist Slot · op=4]\r\nmagic={0}  flags=0x{1:X2} (FS_OFF={2}, 16K={3})\r\nExpect: {4}  |  DZ={5} Land={6:X2}/{7:X2} FPS={8}{9}"),
+                    t.PersistActive ? "0xA5" : "0x00", t.PersistFlags,
+                    (t.PersistFlags & 0x10) != 0 ? 1 : 0, (t.PersistFlags & 0x08) != 0 ? 1 : 0,
+                    expectHex, t.PersistDeadzone, t.PersistLandA, t.PersistLandB, t.PersistFpsOverride, matchNote);
+                _lblPersistRegsCol.ForeColor = t.Persist16KAsync ? UiTheme.Cyan : UiTheme.Text;
+            }
+            if (liveRegs != null && _lblLiveRegsCol != null)
+            {
+                string ts = DateTime.Now.ToString("HH:mm:ss");
+                if (!liveRegs.Valid)
+                {
+                    _lblLiveRegsCol.Text = string.Format(L("[实时 SPI 寄存器 · op=2] ({0})\r\n读回失败（鼠标可能正在休眠或未激活 Livehook）", "[Live SPI Regs · op=2] ({0})\r\nRead failed (sleeping or no Livehook)"), ts);
+                    _lblLiveRegsCol.ForeColor = UiTheme.Err;
+                }
+                else
+                {
+                    _lblLiveRegsCol.Text = string.Format(
+                        L("[实时 SPI 寄存器 · op=2] ({0})\r\n{1}\r\n简写：{2}  |  {3}",
+                          "[Live SPI Regs · op=2] ({0})\r\n{1}\r\nHex: {2}  |  {3}"),
+                        ts, liveRegs.ToLabeledHex(), liveRegs.ToShortHex(), liveRegs.Classify(_zh));
+                    _lblLiveRegsCol.ForeColor = liveRegs.Is16KAsync() ? UiTheme.Accent : UiTheme.Text;
+                }
+            }
+            DoResponsiveRelayout();
+        }
+
+        void RunSideBySideRegReadback()
+        {
+            if (_previewMode)
+            {
+                var fake = new LiveLockRegs { Valid = true, B24_40 = 0x00, B24_41 = 0x10, B24_46 = 0x00, B6_57 = 0x64, B6_53 = 0x01 };
+                UpdateSideBySideRegUi(fake);
+                SetStatus(L("离线预览模式：已展示模拟实时 SPI vs 持久槽并排读回。", "Preview mode: simulated Live SPI vs Persist readback."), UiTheme.Muted);
+                return;
+            }
+            if (_snap == null || !_snap.Connected) RefreshDevices(true);
+            if (_snap == null || !_snap.Connected || !_snap.HookActive)
+            {
+                UpdateSideBySideRegUi(new LiveLockRegs { Valid = false });
+                SetStatus(L("未检测到在线 Livehook 鼠标，无法读回实时 SPI 寄存器。", "Livehook mouse offline — cannot read SPI registers."), UiTheme.Warn);
+                return;
+            }
+            bool pAct; byte pf, pdz, pla, plb, pfps;
+            if (_transport.ReadPersistentSensor(out pAct, out pf, out pdz, out pla, out plb, out pfps))
+            {
+                var t = _snap.Sensor;
+                t.Valid = true; t.PersistSupported = true; t.PersistActive = pAct;
+                t.PersistFlags = pf; t.PersistDeadzone = pdz; t.PersistLandA = pla; t.PersistLandB = plb; t.PersistFpsOverride = pfps;
+                ViperTransport.PopulateTelemetryFromPersist(t, _snap.PollingRateHz);
+            }
+            LiveLockRegs liveRegs;
+            bool ok = _transport.ReadLiveLockRegs(out liveRegs);
+            UpdateSideBySideRegUi(liveRegs);
+            SetStatus(ok
+                ? string.Format(L("✓ 已并排读回：实时 SPI={0} | 持久槽 flags=0x{1:X2}", "✓ Readback: Live SPI={0} | Persist flags=0x{1:X2}"), liveRegs.ToShortHex(), _snap.Sensor.PersistFlags)
+                : L("✗ op=2 真实 SPI 读回失败（鼠标可能正在休眠，请晃动唤醒后重试）。", "✗ Live SPI op=2 readback failed (wake mouse and retry)."),
+                ok ? UiTheme.Accent : UiTheme.Err);
         }
 
         void ApplyQuickPresetClick(int presetIdx)

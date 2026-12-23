@@ -175,6 +175,43 @@ namespace ViperConfig4
                 if (ViperTransport.IsLockHealthy(8000, 0x00, 0x11, 0x00, 0x64, 0x01))
                     throw new Exception("Async state must report unhealthy");
 
+                // 6d. 测试正式版 16K 异步 (flags & 0x18 == 0x18) 推导、门禁与版本兼容
+                var t16a8k = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D, PersistDeadzone = 0x00, PersistLandA = 0x02, PersistLandB = 0x02 };
+                ViperTransport.PopulateTelemetryFromPersist(t16a8k, 8000);
+                if (t16a8k.Reg24_40 != 0x00 || t16a8k.Reg24_41 != 0x10 || t16a8k.Reg24_46 != 0x00 || t16a8k.Reg6_57 != 0x64 || t16a8k.Reg6_53 != 0x01)
+                    throw new Exception("flags=0x18 @ 8000Hz must derive 00 10 00 64 01");
+                if (!t16a8k.Is16KAsyncActive || !t16a8k.Persist16KAsync || t16a8k.ActualSensorFps() != 16000)
+                    throw new Exception("flags=0x18 @ 8000Hz FPS/status mismatch");
+                if (!t16a8k.ModeSummary(zh).Contains(zh ? "16K 异步" : "16K Async"))
+                    throw new Exception("ModeSummary must indicate 16K Async");
+                var t16a4k = new SensorTelemetry { Valid = true, PersistSupported = true, PersistActive = true, PersistFlags = 0x1D };
+                ViperTransport.PopulateTelemetryFromPersist(t16a4k, 4000);
+                if (t16a4k.Reg24_40 != 0x41 || t16a4k.Reg24_41 != 0x12 || t16a4k.Reg6_53 != 0x02 || t16a4k.Is16KAsyncActive)
+                    throw new Exception("flags=0x18 @ 4000Hz must stay Mode B");
+                string rej;
+                if (!ViperTransport.CanEnable16KAsync(8000, true, true, "1.10.00", zh, out rej))
+                    throw new Exception("1.10.00 @ 8000Hz must allow 16K Async: " + rej);
+                if (ViperTransport.CanEnable16KAsync(4000, true, true, "1.10.00", zh, out rej))
+                    throw new Exception("4000Hz must reject 16K Async");
+                if (ViperTransport.CanEnable16KAsync(8000, true, true, "1.09.00", zh, out rej))
+                    throw new Exception("Legacy 1.09.00 FW must reject 16K Async");
+                if (ErrorReporter.APP_VERSION.ToUpperInvariant().Contains("EXP"))
+                    throw new Exception("Release candidate APP_VERSION must not contain EXP");
+
+                // 6e. 测试可选「回到上一正式版」通用状态机
+                var singleMf = new FirmwareManifest();
+                singleMf.Releases.Add(new FirmwareRelease { Version = "1.10.00", FileExists = true, Sha256Valid = true });
+                singleMf.Rollback = new FirmwareRelease { Version = "1.04.01", FileExists = true, Sha256Valid = true };
+                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.Unavailable)
+                    throw new Exception("Single-release manifest must report Unavailable");
+                singleMf.Releases.Add(new FirmwareRelease { Version = "1.09.00", FileExists = true, Sha256Valid = true });
+                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.FullThreeStep)
+                    throw new Exception("Dual-release manifest @ 1.10.00 wired must plan FullThreeStep");
+                if (FirmwareManager.PlanReturnToPreviousStable("1.04.01", true, 0x00E5, singleMf, zh).Action != ReturnToPreviousAction.SkipRollbackFlashTarget)
+                    throw new Exception("Dual-release manifest @ 1.04.01 wired must plan SkipRollbackFlashTarget");
+                if (FirmwareManager.PlanReturnToPreviousStable("1.10.00", true, 0x00E6, singleMf, zh).Action != ReturnToPreviousAction.Blocked)
+                    throw new Exception("Wireless 00E6 must be blocked");
+
                 // 7. 测试 UI 窗体构建与诊断报告（离线，不访问 HID）
                 using (var f = new MainForm(true, zh))
                 {
