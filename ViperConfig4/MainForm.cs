@@ -213,9 +213,24 @@ namespace ViperConfig4
         [DllImport("user32.dll")]
         static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
 
+        bool _startupComplete;
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                const int WS_EX_COMPOSITED = 0x02000000;
+                var cp = base.CreateParams;
+                // DoubleBuffered alone does not cover the sidebar and other child windows.
+                if (!_startupComplete) cp.ExStyle |= WS_EX_COMPOSITED;
+                return cp;
+            }
+        }
+
         public MainForm(bool previewMode, bool startChinese)
         {
             _previewMode = previewMode;
+            Opacity = 0;
             Ui.DarkChrome(this);
             Ui.Chinese = _zh = startChinese;
             Text = "Razer Viper V4 Pro";
@@ -250,10 +265,25 @@ namespace ViperConfig4
             }
             Deactivate += (s,e) => SetSampling(false);
 
-            // Prepare the first frame before native controls become visible.
-            Load += async (s, e) => {
+            Task initialRead = null;
+            Load += (s, e) => {
                 if (_previewMode) LoadPreviewData();
-                else await ReadSnapshotAndBindAsync(DeviceRead.Discover, captureBackdrop: false);
+                else initialRead = ReadSnapshotAndBindAsync(DeviceRead.Discover, captureBackdrop: false);
+            };
+            Shown += async (s, e) => {
+                // Show a painted frame immediately, even when discovery is still running.
+                Refresh();
+                Opacity = 1;
+                if (initialRead != null)
+                {
+                    bool pending = !initialRead.IsCompleted;
+                    await initialRead;
+                    if (IsDisposed || Disposing) return;
+                    if (pending) Refresh();
+                }
+                // Only composite through the first reveal of the controls under the overlay.
+                _startupComplete = true;
+                UpdateStyles();
             };
         }
 
