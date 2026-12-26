@@ -56,7 +56,7 @@ namespace ViperConfig4
             if (ok) await ReadSnapshotAndBindAsync();
             if (IsDisposed) return;
             string message = ok ? L("已清空板载高级设置。", "Onboard advanced settings cleared. ") + PowerCycleHint()
-                : L("清空失败，请改用 USB 直连或运行：", "Clear failed. Connect via USB or run: ") + Program.ProductName + ".exe --clear-persist";
+                : L("清空失败，请改用 USB 直连或运行：", "Clear failed. Connect via USB or run: ") + Program.ClearPersistCommand;
             SetStatus(message, ok ? C_ACCENT : C_ERR);
             MessageBox.Show(this, message, L("紧急恢复", "Emergency recovery"), MessageBoxButtons.OK,
                 ok ? MessageBoxIcon.Information : MessageBoxIcon.Error);
@@ -65,9 +65,9 @@ namespace ViperConfig4
         bool ConfirmAsync16K(int usb)
         {
             return MessageBox.Show(this, string.Format(L(
-                "确认将 {0} Hz 回报率和 16K 异步模式写入板载存储？其他手感设置将保留。\r\n\r\n{1}\r\n\r\n若光标不动，单独断电不会清空板载设置。按 Ctrl+Shift+R 清槽，用 Tab 和空格重新开启帧同步，或运行 {2}.exe --clear-persist，再断电至少 5 秒。",
-                "Save {0} Hz polling with 16K async to onboard memory? Other sensor settings are preserved.\r\n\r\n{1}\r\n\r\nIf the pointer freezes, power cycling alone cannot clear these settings. Press Ctrl+Shift+R, use Tab and Space to turn frame sync back on, or run {2}.exe --clear-persist. Then power off for at least 5 seconds."),
-                usb, PowerCycleHint(), Program.ProductName), L("确认 16K 异步", "Confirm 16K async"),
+                "确认将 {0} Hz 回报率和 16K 异步模式写入板载存储？其他手感设置将保留。\r\n\r\n{1}\r\n\r\n若光标不动，单独断电不会清空板载设置。按 Ctrl+Shift+R 清槽，用 Tab 和空格重新开启帧同步，或运行 {2}，再断电至少 5 秒。",
+                "Save {0} Hz polling with 16K async to onboard memory? Other sensor settings are preserved.\r\n\r\n{1}\r\n\r\nIf the pointer freezes, power cycling alone cannot clear these settings. Press Ctrl+Shift+R, use Tab and Space to turn frame sync back on, or run {2}. Then power off for at least 5 seconds."),
+                usb, PowerCycleHint(), Program.ClearPersistCommand), L("确认 16K 异步", "Confirm 16K async"),
                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 

@@ -10,14 +10,17 @@ $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
-$pbOut = Join-Path $dir 'PatchBuilderV7.exe'
+$buildInfo = Join-Path $dir '..\BuildInfo.cs'
+$build = Add-Type -Path $buildInfo -PassThru
+$pbName = $build::BuilderName + $build::ExeSuffix
+$pbOut = Join-Path $dir $pbName
 $pbSrc = Join-Path $dir 'PatchBuilderV7.cs'
-Write-Output 'Building PatchBuilderV7.exe...'
+Write-Output "Building $pbName..."
 & $csc /nologo /optimize+ /platform:x64 `
     /r:System.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
-    "/out:$pbOut" (Join-Path $dir '..\BuildInfo.cs') $pbSrc
-if ($LASTEXITCODE -ne 0) { throw "PatchBuilderV7 build failed ($LASTEXITCODE)" }
-Write-Output ("Built PatchBuilderV7.exe v{0}" -f (Get-Item $pbOut).VersionInfo.ProductVersion)
+    "/out:$pbOut" $buildInfo $pbSrc
+if ($LASTEXITCODE -ne 0) { throw "$pbName build failed ($LASTEXITCODE)" }
+Write-Output "Built $pbOut"
 if ($PatchBuilderOnly) { return }
 
 $labOut = Join-Path $dir 'ViperV4Lab.exe'

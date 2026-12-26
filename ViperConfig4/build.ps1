@@ -8,7 +8,9 @@
 $ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$outExe = Join-Path $dir 'ViperV4ProOpenConfig.exe'
+$buildInfo = Join-Path $dir '..\BuildInfo.cs'
+$build = Add-Type -Path $buildInfo -PassThru
+$outExe = Join-Path $dir ($build::ClientName + $build::ExeSuffix)
 
 $ico = Join-Path $dir 'app.ico'
 $png = Join-Path $dir 'app_icon.png'
@@ -24,7 +26,7 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     "/resource:$dir\receiver.png,ViperConfig4.receiver.png" `
     @extraArgs `
     /out:$outExe `
-    (Join-Path $dir '..\BuildInfo.cs') `
+    $buildInfo `
     (Join-Path $dir 'Program.cs') `
     (Join-Path $dir 'ViperProtocol.cs') `
     (Join-Path $dir 'FirmwareManager.cs') `
@@ -48,6 +50,9 @@ $pZh = Start-Process -FilePath $outExe -ArgumentList '--selftest','--zh' -Wait -
 if ($pZh.ExitCode -ne 0) { throw "Selftest ZH failed ($($pZh.ExitCode))" }
 $pEn = Start-Process -FilePath $outExe -ArgumentList '--selftest','--en' -Wait -PassThru -NoNewWindow
 if ($pEn.ExitCode -ne 0) { throw "Selftest EN failed ($($pEn.ExitCode))" }
+
+# Keep the local preview command independent of the release version.
+Copy-Item -LiteralPath $outExe -Destination (Join-Path $dir ($build::ClientName + '.exe'))
 
 $hash = (Get-FileHash $outExe -Algorithm SHA256).Hash
 $size = (Get-Item $outExe).Length

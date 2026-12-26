@@ -26,10 +26,10 @@ using System.Resources;
 using System.Security.Cryptography;
 using System.Text;
 
-[assembly: System.Reflection.AssemblyProduct("PatchBuilderV7")]
-[assembly: System.Reflection.AssemblyTitle("PatchBuilderV7")]
+[assembly: System.Reflection.AssemblyProduct(ViperConfig4.BuildInfo.BuilderName)]
+[assembly: System.Reflection.AssemblyTitle(ViperConfig4.BuildInfo.BuilderName)]
 
-class PatchBuilderV7
+class PatchBuilder
 {
     // === 发布版本常量（v1.13.00 正式候选） ===
     const byte FW_VER_MAJOR = 0x01;
@@ -96,14 +96,15 @@ class PatchBuilderV7
                 if (found.Length > 0) stockExe = found[0];
             }
 
-            Console.WriteLine("PatchBuilderV7 v{0} | Razer Viper V4 Pro | Livehook firmware v{1} | Stock rollback v{2}",
-                ViperConfig4.BuildInfo.Version, FW_VER_STR, RB_VER_STR);
+            Console.WriteLine("{0} v{1} | Razer Viper V4 Pro", ViperConfig4.BuildInfo.BuilderName, ViperConfig4.BuildInfo.Version);
+            Console.WriteLine("Livehook firmware v{0} | Stock rollback v{1}", FW_VER_STR, RB_VER_STR);
             if (string.IsNullOrEmpty(stockExe) || !File.Exists(stockExe))
             {
+                string exeName = Path.GetFileName(System.Reflection.Assembly.GetExecutingAssembly().Location);
                 Console.WriteLine("==========================================================================");
                 Console.WriteLine("Usage:");
-                Console.WriteLine("  1) Drag & drop official 'ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01_r1.exe' onto PatchBuilderV7.exe");
-                Console.WriteLine("  2) Or run: PatchBuilderV7.exe <stock_v1.04.01_updater.exe> [output_patched_dir]");
+                Console.WriteLine("  1) Drag & drop official 'ViperV4Pro_00E600E5_FirmwareUpdater_v1.04.01_r1.exe' onto {0}", exeName);
+                Console.WriteLine(@"  2) Or run: .\{0} <stock_v1.04.01_updater.exe> [output_patched_dir]", exeName);
                 return 1;
             }
 

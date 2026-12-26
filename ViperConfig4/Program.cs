@@ -28,8 +28,12 @@ namespace ViperConfig4
 {
     static class Program
     {
-        public const string ProductName = "ViperV4ProOpenConfig";
+        public const string ProductName = BuildInfo.ClientName;
         public const string Version = BuildInfo.Version;
+        public static string ClearPersistCommand
+        {
+            get { return @".\" + System.IO.Path.GetFileName(Application.ExecutablePath) + " --clear-persist"; }
+        }
 
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
 
@@ -70,7 +74,7 @@ namespace ViperConfig4
 
         static int RunClearPersistCli(bool zh)
         {
-            const string title = ProductName + " --clear-persist";
+            string title = ClearPersistCommand;
             try
             {
                 var devs = ViperTransport.Discover();
