@@ -1,6 +1,7 @@
 // ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
+// Upstream co-author: loannes
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 // Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
 //
@@ -398,8 +399,8 @@ namespace ViperConfig4
             }
             _stats[0].ForeColor = Ui.Green;
             Rule(live, 32, 108, CARD_W - 64);
-            Caption(live, L("报告间隔 (µs)", "Report interval (µs)"), 28, 122, 380, 32, 17);
-            Caption(live, L("样本序号", "Sample number"), 516, 122, 336, 32, 14, false, true, true);
+            Caption(live, L("报告间隔 (µs)", "Report interval (µs)"), 28, 122, 202, 32, 17);
+            _samplingMode = Caption(live, "", 230, 122, 622, 32, 14, false, true, true);
             _timingGraph = new TimingGraph { Bounds = new Rectangle(26, 162, CARD_W - 52, 278),
                 AccessibleName = L("报告间隔曲线", "Report interval graph") };
             live.Controls.Add(_timingGraph);

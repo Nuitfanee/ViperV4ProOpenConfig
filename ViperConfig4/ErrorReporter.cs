@@ -1,6 +1,7 @@
 // ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
+// Co-author:       loannes
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 // Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
 //
@@ -28,17 +29,10 @@ namespace ViperConfig4
     /// </summary>
     public static class ErrorReporter
     {
-        public const string APP_VERSION = "v" + Program.Version;
-        public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
-        public const string QQ_GROUP = "572340722";
         const int MAX_RING_LINES = 200;
 
         static readonly object _lock = new object();
         static readonly List<string> _ring = new List<string>();
-        static Func<string> _contextProvider;
-        static bool _installed;
-        static bool _zh = true;
-        static bool _dialogOpen;
 
         public static string LogFilePath
         {
@@ -46,7 +40,7 @@ namespace ViperConfig4
             {
                 try
                 {
-                    string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+                    string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ViperConfig4", "logs");
                     Directory.CreateDirectory(dir);
                     return Path.Combine(dir, "viper_" + DateTime.Now.ToString("yyyyMMdd") + ".log");
                 }
@@ -56,6 +50,35 @@ namespace ViperConfig4
                 }
             }
         }
+
+        public static void Log(string level, string message)
+        {
+            if (string.IsNullOrEmpty(message)) return;
+            string line = string.Format("[{0}] [{1}] {2}", DateTime.Now.ToString("HH:mm:ss.fff"), level, message.Replace("\r", "").Replace("\n", " | "));
+            lock (_lock)
+            {
+                _ring.Add(line);
+                if (_ring.Count > MAX_RING_LINES) _ring.RemoveAt(0);
+                try { File.AppendAllText(LogFilePath, line + Environment.NewLine, Encoding.UTF8); } catch { }
+            }
+        }
+
+        public static void LogError(string context, Exception ex)
+        {
+            if (ex == null) { Log("ERR", context); return; }
+            Log("ERR", context + ": " + ex.GetType().Name + " - " + ex.Message);
+            if (!string.IsNullOrEmpty(ex.StackTrace))
+                Log("TRACE", ex.StackTrace);
+        }
+
+#if !VIPER_LOG_ONLY
+        public const string APP_VERSION = "v" + Program.Version;
+        public const string REPO_ISSUES_NEW = "https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig/issues/new";
+        public const string QQ_GROUP = "572340722";
+        static Func<string> _contextProvider;
+        static bool _installed;
+        static bool _zh = true;
+        static bool _dialogOpen;
 
         public static void SetContextProvider(Func<string> provider)
         {
@@ -89,26 +112,6 @@ namespace ViperConfig4
                 LogError("Task UnobservedException", e.Exception);
                 e.SetObserved();
             };
-        }
-
-        public static void Log(string level, string message)
-        {
-            if (string.IsNullOrEmpty(message)) return;
-            string line = string.Format("[{0}] [{1}] {2}", DateTime.Now.ToString("HH:mm:ss.fff"), level, message.Replace("\r", "").Replace("\n", " | "));
-            lock (_lock)
-            {
-                _ring.Add(line);
-                if (_ring.Count > MAX_RING_LINES) _ring.RemoveAt(0);
-                try { File.AppendAllText(LogFilePath, line + Environment.NewLine, Encoding.UTF8); } catch { }
-            }
-        }
-
-        public static void LogError(string context, Exception ex)
-        {
-            if (ex == null) { Log("ERR", context); return; }
-            Log("ERR", context + ": " + ex.GetType().Name + " - " + ex.Message);
-            if (!string.IsNullOrEmpty(ex.StackTrace))
-                Log("TRACE", ex.StackTrace);
         }
 
         public static string BuildDiagnosticBundle(string userNote, Exception triggerEx)
@@ -198,21 +201,26 @@ namespace ViperConfig4
                         Text = zh ? "脱敏日志预览 · 打开 GitHub 时将附带问题描述和日志" : "Sanitized log · Opening GitHub includes your description and log",
                         Location = new Point(18, 132), AutoSize = true, ForeColor = muted, Font = Ui.Font(13)
                     };
+                    // Capture hardware once. Export exactly the snapshot the user reviewed.
+                    string report = BuildDiagnosticBundle("", triggerEx);
                     var txtLog = new TextBox
                     {
                         Location = new Point(18, 152), Size = new Size(604, 276),
                         Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
                         BackColor = Ui.Panel, ForeColor = Ui.Ink,
                         BorderStyle = BorderStyle.None, Font = new Font("Consolas", 13, GraphicsUnit.Pixel),
-                        Text = BuildDiagnosticBundle("", triggerEx)
+                        Text = report
                     };
-                    txtNote.TextChanged += (s, e) => { txtLog.Text = BuildDiagnosticBundle(txtNote.Text, triggerEx); };
+                    txtNote.TextChanged += (s, e) => {
+                        txtLog.Text = string.IsNullOrWhiteSpace(txtNote.Text) ? report :
+                            "--- User Description ---\r\n" + txtNote.Text.Trim() + "\r\n\r\n" + report;
+                    };
 
                     var btnGh = new UiButton { Text = zh ? "打开 GitHub" : "Open GitHub", Glyph = "external-link",
                         Primary = true, Bounds = new Rectangle(18, 442, 175, 38) };
                     btnGh.Click += (s, e) =>
                     {
-                        string full = BuildDiagnosticBundle(txtNote.Text, triggerEx);
+                        string full = txtLog.Text;
                         try { Clipboard.SetText(full); } catch { }
                         string title = triggerEx != null ? ("[Bug] " + triggerEx.GetType().Name + ": " + triggerEx.Message) :
                             "[Bug] " + Program.ProductName + (zh ? " 错误报告" : " Error report");
@@ -228,7 +236,7 @@ namespace ViperConfig4
                     btnCopy.Click += (s, e) =>
                     {
                         try {
-                            Clipboard.SetText(BuildDiagnosticBundle(txtNote.Text, triggerEx));
+                            Clipboard.SetText(txtLog.Text);
                             lblPrev.Text = (zh ? "已复制 · QQ 群 " : "Copied · QQ group ") + QQ_GROUP;
                         } catch (Exception ex) { lblPrev.Text = ex.Message; }
                     };
@@ -242,7 +250,7 @@ namespace ViperConfig4
                             {
                                 try
                                 {
-                                    File.WriteAllText(sfd.FileName, BuildDiagnosticBundle(txtNote.Text, triggerEx), Encoding.UTF8);
+                                    File.WriteAllText(sfd.FileName, txtLog.Text, Encoding.UTF8);
                                     lblPrev.Text = zh ? "已导出日志" : "Log exported";
                                 }
                                 catch (Exception ex) { MessageBox.Show(dlg, ex.Message, Program.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Error); }
@@ -262,5 +270,6 @@ namespace ViperConfig4
                 _dialogOpen = false;
             }
         }
+#endif
     }
 }

@@ -1,6 +1,7 @@
 // ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
+// Upstream co-author: loannes
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 // Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
 //
@@ -30,6 +31,9 @@ namespace ViperConfig4
         // === 6 键板载定义控件 ===
         ComboBox[] _cmbBtnCat = new ComboBox[6];
         ComboBox[] _cmbBtnAct = new ComboBox[6];
+        Panel _bottomDpiGuard;
+        UiCheck _chkUnlockDpiBtnRemap;
+        Label _lblDpiBtnWarn;
         bool _suppressBtnUi;
 
         // === 软件宏引擎与控件 ===
@@ -143,8 +147,48 @@ namespace ViperConfig4
             ErrorReporter.SetContextProvider(() =>
             {
                 if (_snap == null) return "Device      : <null>";
-                return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nLanguage    : {5}\nTabIndex    : {6}\nMacrosON    : {7} (count={8})",
-                    _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz, _zh ? "zh" : "en", _currentTab, _macroEngine.Enabled, _macroEngine.Macros.Count);
+                string lodInfo = _snap.LodAsymmetric
+                    ? string.Format("Asym (Lift={0}, Land={1})", _snap.LodLift, _snap.LodLand)
+                    : string.Format("Sym (Preset={0})", _snap.LodPreset);
+                string lockRegs = "N/A";
+                string sensorFpsInfo = "N/A";
+                string rateFpsPair = string.Format("USB {0}Hz + Sensor Stock/Unknown", _snap.PollingRateHz);
+                if (_snap.Sensor != null && _snap.Sensor.Valid)
+                {
+                    var sensor = _snap.Sensor;
+                    byte b40 = sensor.Reg24_40, b41 = sensor.Reg24_41, b46 = sensor.Reg24_46;
+                    bool live = sensor.LiveSpiRead;
+                    // Probe only when generating diagnostics. Never contend with the asynchronous snapshot reader.
+                    if (!_previewMode && !_readingDevice && _snap.Connected && _snap.HookActive)
+                    {
+                        try
+                        {
+                            byte r40, r41, r46;
+                            if (_transport.SpiRead(24, 0x40, out r40) && _transport.SpiRead(24, 0x41, out r41) && _transport.SpiRead(24, 0x46, out r46))
+                            {
+                                b40 = r40; b41 = r41; b46 = r46; live = true;
+                            }
+                        }
+                        catch { }
+                    }
+                    lockRegs = string.Format("b24:40=0x{0:X2}, b24:41=0x{1:X2}, b24:46=0x{2:X2} ({3})",
+                        b40, b41, b46, live ? "LiveSPI" : "RAM");
+                    int actFps = sensor.ActualSensorFps();
+                    byte rawOv = sensor.PersistActive ? sensor.PersistFpsOverride : (byte)0;
+                    int targetHz = sensor.PersistOc16K ? 16000 : ViperTransport.FpsModeToHz(rawOv);
+                    if (targetHz == 0) targetHz = ViperTransport.DefaultScanHzForPolling(_snap.PollingRateHz, _snap.Pid == 0x00E5);
+                    string ovTxt = string.Format("{0}K (ov={1})", targetHz / 1000, rawOv);
+                    bool illegalFpsCombo = sensor.PersistActive &&
+                        !ViperTransport.IsLegalPersistentFpsCombo(_snap.PollingRateHz, rawOv, sensor.PersistOc16K);
+                    sensorFpsInfo = string.Format("actual={0}K ({1} FPS), persistTarget={2}, oc16k={3}, frameSync={4}",
+                        actFps / 1000, actFps, ovTxt, sensor.Is16KActive || sensor.Is16KAsyncActive || sensor.PersistOc16K,
+                        sensor.PersistFrameSyncOff ? "OFF(persist)" : (sensor.FrameSyncEnabled ? "ON" : "OFF(live)"));
+                    rateFpsPair = string.Format("{0} Hz + {1}K Refresh (persist={2}{3})",
+                        _snap.PollingRateHz, actFps / 1000, ovTxt, illegalFpsCombo ? ", WARN:ILLEGAL_PERSIST_FPS_COMBO" : "");
+                }
+                return string.Format("Connected   : {0}\nPID         : 0x{1:X4}\nFirmware    : {2}\nLivehook    : {3}\nPollingHz   : {4}\nSensorFps   : {5}\nRateFpsPair : {6}\nLOD         : {7}\nLockRegs    : {8}\nLanguage    : {9}\nTabIndex    : {10}\nMacrosON    : {11} (count={12})",
+                    _snap.Connected, _snap.Pid, _snap.FirmwareVersion ?? "-", _snap.HookActive, _snap.PollingRateHz,
+                    sensorFpsInfo, rateFpsPair, lodInfo, lockRegs, _zh ? "zh" : "en", _view, _macroEngine.Enabled, _macroEngine.Macros.Count);
             });
             _macroEngine.LoadFromDefault();
             _macroEngine.StatusChanged += msg =>
@@ -191,7 +235,7 @@ namespace ViperConfig4
             FormClosing += (s, e) =>
             {
                 SetSampling(false);
-                _macroEngine.SaveToDefault();
+                if (!_previewMode) _macroEngine.SaveToDefault();
                 _macroEngine.Dispose();
                 if (_trayIcon != null) { _trayIcon.Visible = false; _trayIcon.Dispose(); _trayIcon = null; }
             };
@@ -242,6 +286,12 @@ namespace ViperConfig4
             bool locked = key >= 6 || _hyper;
             _keyLabel.Width = locked ? 489 : 138;
             _keyLabel.Text = locked ? names[key] + "   /   " + ReadBinding(key) + L("  ·  只读", "  ·  Read only") : names[key];
+            bool nonDpi = _cmbBtnCat[5].SelectedIndex != 1;
+            _bottomDpiGuard.Visible = !_hyper && (key == 5 || nonDpi);
+            _lblDpiBtnWarn.ForeColor = nonDpi ? C_ERR : C_MUTED;
+            _lblDpiBtnWarn.Text = nonDpi
+                ? L("非 DPI 映射可能导致无法长按关机", "Non-DPI actions may prevent power-off.")
+                : L("长按底部键关机", "Hold the bottom button to power off.");
             _diagram.Invalidate();
         }
 
@@ -311,24 +361,57 @@ namespace ViperConfig4
             standard.Selected = !_hyper;
             hyper.Selected = _hyper;
             layers.Controls.AddRange(new Control[] { standard, hyper });
-            var editor = Surface(p, 0, 446, CARD_W, 98, null);
-            _keyLabel = Caption(editor, "", 16, 32, 138, 32, 14, true);
+            var editor = Surface(p, 0, 422, CARD_W, 80, null);
+            _keyLabel = Caption(editor, "", 16, 24, 138, 32, 14, true);
             _keyLabel.ForeColor = Ui.Green;
             var groups = new[] { L("鼠标", "Mouse"), "DPI", L("键盘", "Keyboard"), L("媒体", "Media"), L("特殊", "Special") };
             for (int i = 0; i < 6; i++)
             {
                 int idx = i;
-                var cat = Combo(editor, 158, 33, 139, groups);
-                var act = Combo(editor, 308, 33, 195);
+                var cat = Combo(editor, 158, 24, 139, groups);
+                var act = Combo(editor, 308, 24, 195);
                 _cmbBtnCat[i] = cat; _cmbBtnAct[i] = act;
-                cat.SelectedIndexChanged += (s,e) => { if (!_suppressBtnUi) PopulateActionCombo(idx, cat.SelectedIndex, null); };
+                cat.SelectedIndexChanged += (s,e) => {
+                    if (_suppressBtnUi) return;
+                    if (idx == 5 && cat.SelectedIndex != 1 && !_chkUnlockDpiBtnRemap.Checked)
+                    {
+                        // Language changes restore an already confirmed draft.
+                        bool unlock = _loadingUi || ConfirmBottomRemap(false);
+                        _suppressBtnUi = true;
+                        try
+                        {
+                            if (unlock) _chkUnlockDpiBtnRemap.Checked = true;
+                            else cat.SelectedIndex = 1;
+                        }
+                        finally { _suppressBtnUi = false; }
+                        if (!unlock) return;
+                    }
+                    PopulateActionCombo(idx, cat.SelectedIndex, null);
+                };
                 act.SelectedIndexChanged += (s,e) => { if (!_loadingUi && !_suppressBtnUi && act.SelectedIndex >= 0) SelectBinding(idx); };
             }
-            ActionButton(editor, "", "refresh-cw", 516, 33, 36, ConnectSelectedDevice, L("重新读取", "Read device"));
-            var reset = ActionButton(editor, L("恢复默认", "Defaults"), "rotate-ccw", 563, 33, 115, ResetSixButtonsToDefaultUi);
-            var save = ActionButton(editor, L("写入板载", "Save to Flash"), "save", 690, 30, 170, SaveSixButtonsToMouse,
+            ActionButton(editor, "", "refresh-cw", 516, 24, 36, ConnectSelectedDevice, L("重新读取", "Read device"));
+            var reset = ActionButton(editor, L("恢复默认", "Defaults"), "rotate-ccw", 563, 24, 115, ResetSixButtonsToDefaultUi);
+            var save = ActionButton(editor, L("写入板载", "Save to Flash"), "save", 690, 21, 170, SaveSixButtonsToMouse,
                 L("写入配置 1，至少保留一个左键", "Profile 1 must retain at least one left click."), true);
             save.Height = 38;
+            _bottomDpiGuard = new Panel { Bounds = new Rectangle(0, 514, CARD_W, 34) };
+            p.Controls.Add(_bottomDpiGuard);
+            _chkUnlockDpiBtnRemap = Switch(_bottomDpiGuard, L("允许底部键非 DPI 映射", "Unlock non-DPI mapping"), 16, 3, 268);
+            _chkUnlockDpiBtnRemap.CheckedChanged += (s, e) => {
+                if (_suppressBtnUi || _loadingUi) return;
+                if (_chkUnlockDpiBtnRemap.Checked)
+                {
+                    if (ConfirmBottomRemap(false)) return;
+                    _suppressBtnUi = true;
+                    try { _chkUnlockDpiBtnRemap.Checked = false; }
+                    finally { _suppressBtnUi = false; }
+                }
+                else if (_cmbBtnCat[5].SelectedIndex != 1) RestoreBottomButtonDraft();
+            };
+            _lblDpiBtnWarn = Caption(_bottomDpiGuard, "", 289, 0, 344, 34, 13);
+            ActionButton(_bottomDpiGuard, L("恢复底部键并写入", "Reset & save DPI button"), "rotate-ccw", 639, 1, 221,
+                ResetBottomDpiButtonToDefault, L("仅将底部键写回 DPI 循环", "Restore DPI Cycle on the bottom button only."));
             Action<bool> layer = shift => {
                 hyper.Selected = _hyper = shift;
                 standard.Selected = save.Enabled = reset.Enabled = !shift;
@@ -502,10 +585,64 @@ namespace ViperConfig4
                     else if (rec[0] == 0x00 || rec[0] == 0x0D) cat = 4;
                     _cmbBtnCat[i].SelectedIndex = cat;
                     PopulateActionCombo(i, cat, rec);
+                    if (i == 5) _chkUnlockDpiBtnRemap.Checked = !ViperTransport.IsDpiButtonRecord(rec);
                 }
             }
             finally { _suppressBtnUi = false; }
             SelectBinding(_selectedKey);
+        }
+
+        bool ConfirmBottomRemap(bool writing)
+        {
+            string risk = L("底部 DPI 键 (0x60) 同时控制长按关机。改为非 DPI 功能可能导致鼠标无法关机。",
+                "The bottom DPI button (0x60) also controls power-off. A non-DPI mapping may prevent you from turning the mouse off.");
+            string question = writing ? L("仍要写入板载存储吗？", "Write this mapping to onboard flash anyway?")
+                : L("仍要解锁非 DPI 功能吗？", "Unlock non-DPI actions anyway?");
+            return MessageBox.Show(this, risk + "\n\n" + question, L("底部键关机风险", "Power-off warning"),
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
+        void RestoreBottomButtonDraft()
+        {
+            _suppressBtnUi = true;
+            try
+            {
+                _chkUnlockDpiBtnRemap.Checked = false;
+                _cmbBtnCat[5].SelectedIndex = 1;
+                PopulateActionCombo(5, 1, ViperTransport.GetDefaultButtonRecord(0x60));
+            }
+            finally { _suppressBtnUi = false; }
+            SelectBinding(_selectedKey);
+        }
+
+        void ResetBottomDpiButtonToDefault()
+        {
+            RestoreBottomButtonDraft();
+            if (_previewMode || !_snap.Connected)
+            {
+                SetStatus(L("底部键已恢复为 DPI 循环，尚未写入", "DPI Cycle restored in the draft only."), C_MUTED);
+                return;
+            }
+            // A single-key reset must not remove the mouse's only onboard Left Click.
+            byte[] def = ViperTransport.GetDefaultButtonRecord(0x60);
+            int slot = Array.IndexOf(_snap.ButtonIds, (byte)0x60);
+            var stored = new byte[_snap.ButtonIds.Length][];
+            for (int i = 0; i < stored.Length; i++)
+                if (Array.IndexOf(ViperTransport.SixButtonIds, _snap.ButtonIds[i]) >= 0)
+                    stored[i] = i == slot ? def : _snap.ButtonRecords[0, i];
+            if (!_snap.ButtonsValid || slot < 0 || !ViperTransport.HasLeftClickBinding(_snap.ButtonIds, stored))
+            {
+                SetStatus(L("未确认其他按键保留左键，未写入。请刷新或配置左键后写入全部按键。",
+                    "Not saved. Refresh or assign Left Click to another button and save all mappings."), C_WARN);
+                return;
+            }
+            if (_transport.SetButtonRecord(0x60, 0, def, true))
+            {
+                _snap.ButtonRecords[0, slot] = def;
+                ErrorReporter.Log("INFO", "Bottom button 0x60 reset to default DPI Cycle");
+                SetStatus(L("已将底部键写回 DPI 循环，其他按键未更改", "DPI Cycle saved. Other buttons were not changed."), C_ACCENT);
+            }
+            else SetStatus(L("底部键恢复草稿未写入，请检查连接", "Could not save DPI Cycle. Check the connection."), C_ERR);
         }
 
         void ResetSixButtonsToDefaultUi()
@@ -513,6 +650,7 @@ namespace ViperConfig4
             _suppressBtnUi = true;
             try
             {
+                _chkUnlockDpiBtnRemap.Checked = false;
                 for (int i = 0; i < 6; i++)
                 {
                     byte[] rec = ViperTransport.GetDefaultButtonRecord(ViperTransport.SixButtonIds[i]);
@@ -528,6 +666,7 @@ namespace ViperConfig4
 
         void SaveSixButtonsToMouse()
         {
+            if (_hyper || _readingDevice) return;
             var recs = new byte[6][];
             for (int i = 0; i < 6; i++)
             {
@@ -541,6 +680,7 @@ namespace ViperConfig4
                     Program.ProductName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            if (!ViperTransport.IsDpiButtonRecord(recs[5]) && !ConfirmBottomRemap(true)) return;
             if (_previewMode || _transport == null || !_snap.Connected)
             {
                 SetStatus(L("预览/未连接模式：已校验 6 键合法，连接鼠标后可写入板载。", "Preview/offline: validated. Connect mouse to write."), C_WARN);

@@ -1,6 +1,7 @@
 ﻿# ============================================================================
 # ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 # Original Author: Qiye-Theideamaker (https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig)
+# Upstream co-author: loannes
 # 【严禁商用 · 严禁转载 · 允许署名二次开发（二次产物亦不得商用）】详见 LICENSE。
 # ============================================================================
 
@@ -34,7 +35,10 @@ if (Test-Path $png) { $extraArgs += "/resource:$png,ViperConfig4.app_icon.png" }
     (Join-Path $dir 'MainForm.Performance.cs') `
     (Join-Path $dir 'MainForm.Analytics.cs') `
     (Join-Path $dir 'SensitivityMatcherDialog.cs') `
+    (Join-Path $dir 'UiTheme.cs') `
     (Join-Path $dir 'MainForm.cs') `
+    (Join-Path $dir 'MainForm.Sensor.cs') `
+    (Join-Path $dir 'MainForm.Recovery.cs') `
     (Join-Path $dir 'MainForm.KeysAndTools.cs')
 
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }

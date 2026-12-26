@@ -56,6 +56,24 @@ namespace ViperConfig4
         public FirmwareRelease Rollback;
     }
 
+    public enum ReturnToPreviousAction
+    {
+        Unavailable = 0,
+        Blocked = 1,
+        AlreadyTarget = 2,
+        SkipRollbackFlashTarget = 3,
+        DirectUpgradeTarget = 4,
+        FullThreeStep = 5
+    }
+
+    public class ReturnToPreviousPlan
+    {
+        public ReturnToPreviousAction Action = ReturnToPreviousAction.Unavailable;
+        public string Message = "";
+        public FirmwareRelease RollbackToStock;
+        public FirmwareRelease TargetStable;
+    }
+
     public static class FirmwareManager
     {
         public static int CompareVersion(string a, string b)
@@ -209,6 +227,113 @@ namespace ViperConfig4
             using (var sha = SHA256.Create())
             using (var fs = File.OpenRead(filePath))
                 return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "");
+        }
+
+        /// <summary>
+        /// 从 manifest.Releases 中查找“上一正式稳定版”（严格低于最新条目且文件存在、SHA-256 校验通过的最高版本）。
+        /// 常规单版本清单仅含当前最新版时返回 null，固件页自动隐藏可选回退按钮，不占用包体。
+        /// </summary>
+        public static FirmwareRelease FindPreviousStableRelease(FirmwareManifest mf)
+        {
+            if (mf == null || mf.Releases == null || mf.Releases.Count < 2) return null;
+            FirmwareRelease latest = mf.Releases[0];
+            FirmwareRelease best = null;
+            for (int i = 1; i < mf.Releases.Count; i++)
+            {
+                var r = mf.Releases[i];
+                if (r == null || string.IsNullOrEmpty(r.Version)) continue;
+                if (CompareVersion(r.Version, latest.Version) >= 0) continue;
+                if (best == null || CompareVersion(r.Version, best.Version) > 0)
+                    best = r;
+            }
+            return best;
+        }
+
+        /// <summary>
+        /// 通用「回到上一正式版」纯函数状态机（manifest 驱动，幂等可断点续接）：
+        /// 仅当 manifest 附带上一正式版且安装包 SHA-256 有效时激活；每步失败停在安全态。
+        /// </summary>
+        public static ReturnToPreviousPlan PlanReturnToPreviousStable(
+            string curFwVer,
+            bool connected,
+            ushort pid,
+            FirmwareManifest mf,
+            bool zh)
+        {
+            var plan = new ReturnToPreviousPlan();
+            if (mf == null)
+            {
+                plan.Action = ReturnToPreviousAction.Unavailable;
+                return plan;
+            }
+            var target = FindPreviousStableRelease(mf);
+            var rb = mf.Rollback;
+            plan.TargetStable = target;
+            plan.RollbackToStock = rb;
+
+            if (target == null || !target.FileExists || !target.Sha256Valid)
+            {
+                plan.Action = ReturnToPreviousAction.Unavailable;
+                plan.Message = zh
+                    ? "当前固件包未附带上一正式版安装包（如需回退，请先用「撤销更新」回滚至原厂 1.04.01，再刷入目标版本）。"
+                    : "No previous stable updater bundled in manifest (use Stock Rollback to 1.04.01 first).";
+                return plan;
+            }
+            if (!connected || string.IsNullOrEmpty(curFwVer) || curFwVer == "-")
+            {
+                plan.Action = ReturnToPreviousAction.Blocked;
+                plan.Message = zh
+                    ? "未检测到在线鼠标。请用 USB 有线直连鼠标（PID 0x00E5）并点击右上角「刷新」后重试。"
+                    : "No online mouse detected. Connect via USB cable (00E5) and click Scan.";
+                return plan;
+            }
+            int cmpTarget = CompareVersion(curFwVer, target.Version);
+            if (cmpTarget == 0)
+            {
+                plan.Action = ReturnToPreviousAction.AlreadyTarget;
+                plan.Message = string.Format(zh
+                    ? "当前鼠标已经是目标正式版固件 v{0}，无需再刷。"
+                    : "Mouse is already running v{0}.", target.Version);
+                return plan;
+            }
+            if (pid != 0x00E5)
+            {
+                plan.Action = ReturnToPreviousAction.Blocked;
+                plan.Message = zh
+                    ? "当前检测到的是无线接收器 (00E6)。刷写鼠标固件必须使用 USB 有线直连 (00E5)。"
+                    : "Wireless dongle (00E6) detected. Connect via USB cable (00E5) first.";
+                return plan;
+            }
+            if (CompareVersion(curFwVer, "1.04.01") == 0)
+            {
+                plan.Action = ReturnToPreviousAction.SkipRollbackFlashTarget;
+                plan.Message = string.Format(zh
+                    ? "检测到鼠标已在原厂 v1.04.01，将自动跳过回滚步骤，直接启动 v{0} 更新器。"
+                    : "Mouse is already on stock v1.04.01 — launching v{0} directly.", target.Version);
+                return plan;
+            }
+            if (cmpTarget < 0)
+            {
+                plan.Action = ReturnToPreviousAction.DirectUpgradeTarget;
+                plan.Message = string.Format(zh
+                    ? "当前固件 v{0} 低于 v{1}，将清槽后直接升级至 v{1}。"
+                    : "Current FW v{0} < v{1} — clearing slot and upgrading directly.", curFwVer, target.Version);
+                return plan;
+            }
+            if (rb == null || !rb.FileExists || !rb.Sha256Valid)
+            {
+                plan.Action = ReturnToPreviousAction.Blocked;
+                plan.Message = zh
+                    ? "缺少原厂回滚包或其 SHA-256 校验未通过，无法执行降级回归。"
+                    : "Stock rollback updater missing or SHA-256 invalid.";
+                return plan;
+            }
+            plan.Action = ReturnToPreviousAction.FullThreeStep;
+            plan.Message = string.Format(zh
+                ? "将从 v{0} 安全回归至上一正式版 v{1}：① 清空 8B 持久槽 → ② 回滚原厂 1.04.01 → ③ 核实读到 1.04.01 后刷入 v{1}。"
+                : "Safe 3-step return from v{0} to v{1}: 1) Clear 8B slot -> 2) Rollback to 1.04.01 -> 3) Verify 1.04.01 & flash v{1}.",
+                curFwVer, target.Version);
+            return plan;
         }
 
         public static bool LaunchUpdaterElevated(FirmwareRelease rel, out string err)

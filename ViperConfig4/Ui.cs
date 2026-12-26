@@ -1,5 +1,6 @@
 // ViperV4Pro-OpenConfig, non-commercial derivative. See LICENSE.
 // Original author: Qiye-Theideamaker
+// Upstream co-author: loannes
 // https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 using System;
 using System.Drawing;
@@ -371,12 +372,19 @@ namespace ViperConfig4
         public UiCheck()
         {
             Size = new Size(40, 28);
+            TabStop = true;
             AutoSize = false;
             Cursor = Cursors.Hand;
             ForeColor = Ui.Ink;
             DoubleBuffered = true;
             MouseEnter += (s,e) => Invalidate();
             MouseLeave += (s,e) => Invalidate();
+        }
+        protected override bool ProcessDialogKey(Keys keyData)
+        {
+            if (keyData != Keys.Enter) return base.ProcessDialogKey(keyData);
+            OnClick(EventArgs.Empty);
+            return true;
         }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -386,7 +394,7 @@ namespace ViperConfig4
             bool hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
             Color fill = !Enabled ? Ui.Gray(57) : Checked ? (hover ? Color.FromArgb(99,235,77) : Ui.Green) : Ui.Gray(hover ? 151 : 110);
             int x = LabelFirst ? Width - 38 : 1;
-            Ui.Box(g, new Rectangle(x, top, 37, 21), 11, fill, Focused && ShowFocusCues ? Ui.Muted : fill);
+            Ui.Box(g, new Rectangle(x, top, 37, 21), 11, fill, Focused && ShowFocusCues ? Ui.Ink : fill);
             using (var knob = new SolidBrush(Ui.Field)) g.FillEllipse(knob, x + (Checked ? 18 : 2), top + 2, 16, 16);
             if (Width > 44) Ui.DrawText(g, Text, Font, new Rectangle(LabelFirst ? 0 : 48, 0, Width - 48, Height),
                 Enabled ? ForeColor : Ui.Muted);

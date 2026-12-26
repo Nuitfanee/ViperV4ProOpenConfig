@@ -599,10 +599,11 @@ namespace ViperConfig4
             if (cb != null) cb(msg);
         }
 
-        // === 纯文本序列化（.v4m，零第三方依赖） ===
+        // === 纯文本序列化（.v4m，零第三方依赖；统一存至 %APPDATA%\ViperConfig4 避免弄脏桌面） ===
         public static string DefaultFilePath()
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "macros.v4m");
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ViperConfig4");
+            return Path.Combine(dir, "macros.v4m");
         }
 
         public static string Serialize(List<MacroDef> list)
@@ -984,7 +985,12 @@ namespace ViperConfig4
             {
                 List<MacroDef> copy;
                 lock (_sync) { copy = new List<MacroDef>(Macros); }
-                File.WriteAllText(DefaultFilePath(), Serialize(copy), Encoding.UTF8);
+                string p = DefaultFilePath();
+                // 没有任何宏且尚未创建文件时，不生成空文件
+                if (copy.Count == 0 && !File.Exists(p)) return;
+                string dir = Path.GetDirectoryName(p);
+                if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+                File.WriteAllText(p, Serialize(copy), Encoding.UTF8);
             }
             catch { }
         }
@@ -994,7 +1000,13 @@ namespace ViperConfig4
             try
             {
                 string p = DefaultFilePath();
-                if (!File.Exists(p)) return;
+                if (!File.Exists(p))
+                {
+                    // 兼容读取旧版 exe 同目录下的 macros.v4m
+                    string legacy = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "macros.v4m");
+                    if (File.Exists(legacy)) p = legacy;
+                    else return;
+                }
                 var loaded = Parse(File.ReadAllText(p, Encoding.UTF8));
                 lock (_sync) { Macros = loaded; }
             }

@@ -1,6 +1,7 @@
 // ============================================================================
 // ViperV4Pro-OpenConfig — 非盈利开源研究项目 / Non-Profit Research Project
 // Original Author: Qiye-Theideamaker
+// Co-author:       loannes
 // Original Repo:   https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 // Copyright (c) 2026 Qiye-Theideamaker. All Rights Reserved.
 //

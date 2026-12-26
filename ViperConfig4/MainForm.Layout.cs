@@ -1,5 +1,6 @@
 // ViperV4Pro-OpenConfig, non-commercial derivative. See LICENSE.
 // Original author: Qiye-Theideamaker
+// Upstream co-author: loannes
 // https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
 using System;
 using System.Collections.Generic;
@@ -267,6 +268,7 @@ namespace ViperConfig4
         void BuildPages()
         {
             BuildPagePerformance(_pages[0]);
+            BuildPointerPrecision(_pages[Calibration]);
             BuildPageSensor(_pages[Sensor]);
             BuildPagePower(_pages[Power]);
             BuildPageDynamic(_pages[1]);
@@ -286,6 +288,7 @@ namespace ViperConfig4
             {
                 case 0:
                     yield return _selectedRate;
+                    yield return _selectedScanHz;
                     yield return _activeStage;
                     for (int i = 0; i < _stageCount; i++) { yield return _dpiX[i].Value; yield return _dpiY[i].Value; }
                     break;
@@ -327,7 +330,7 @@ namespace ViperConfig4
         {
             EventHandler edit = (s,e) => UpdateEditIndicators();
             foreach (var n in _dpiX.Concat(_dpiY).Concat(new[] { _numSleep, _numLowBat, _numDynThresh })) n.ValueChanged += edit;
-            foreach (var b in _stages.Concat(_rateBtns)) b.Click += edit;
+            foreach (var b in _stages.Concat(_rateBtns).Concat(_scanBtns)) b.Click += edit;
             foreach (var b in new Button[] { _btnAddStage, _btnDelStage, _lodSym, _lodAsym, _btnCurveFlat }) b.Click += edit;
             foreach (var c in _cmbLeds) c.SelectedIndexChanged += edit;
             _cmbDynMode.SelectedIndexChanged += edit;
@@ -432,8 +435,7 @@ namespace ViperConfig4
         {
             int rate = _selectedRate, count = _stageCount, active = _activeStage;
             int multiCount = _multiCount, multiActive = _multiActive;
-            byte fps = _selectedFpsMode;
-            bool frameSync = _tglFrameSync.Checked, highRate = _tglOc16k.Checked;
+            int scanHz = _selectedScanHz;
             bool split = _chkSplitXY.Checked, fineDpi = _fineDpi.Checked, asymmetric = _lodAsym.Selected;
             var x = Array.ConvertAll(_dpiX, n => n.Value);
             var y = Array.ConvertAll(_dpiY, n => n.Value);
@@ -445,6 +447,7 @@ namespace ViperConfig4
             var curve = _curveCanvas.Nodes;
             var cats = Array.ConvertAll(_cmbBtnCat, c => c.SelectedIndex);
             var acts = Array.ConvertAll(_cmbBtnAct, c => c.SelectedIndex);
+            bool unlockDpi = _chkUnlockDpiBtnRemap.Checked;
             int selectedKey = _selectedKey;
             int macro = _lbMacros.SelectedIndex;
             int step = _lbSteps.SelectedIndex, key = _cmbAddKey.SelectedIndex, kind = _cmbAdvKind.SelectedIndex;
@@ -452,7 +455,9 @@ namespace ViperConfig4
             bool adv = _chkMacroAdv.Checked, real = _chkMacroRealDelay.Checked;
             string url = _txtManifestUrl.Text;
             return () => {
-                _selectedRate = rate; HighlightRateButtons();
+                _selectedRate = rate; _selectedScanHz = scanHz;
+                HighlightRateButtons();
+                UpdateFrameSyncControlsState();
                 _multiCount = multiCount; _multiActive = multiActive;
                 _stageCount = count; _activeStage = active; _chkSplitXY.Checked = split;
                 _fineDpi.Checked = fineDpi;
@@ -464,17 +469,10 @@ namespace ViperConfig4
                 _trkAngle.Value = angle; _cmbDynMode.SelectedIndex = mode; _chkDynEn.Checked = dyn;
                 _numDynThresh.Value = threshold; _curveCanvas.Nodes = curve; _curveCanvas.Invalidate();
                 _chkDisableRest.Checked = rest; _chkAngleSnap.Checked = snap; _chkDownshift.Checked = down;
-                if (_previewMode)
-                {
-                    _tglFrameSync.Checked = _tglOc16k.Enabled = frameSync;
-                    _tglOc16k.Checked = highRate;
-                    OnSensorFpsClick(fps);
-                }
-                else HighlightFpsButtons(_snap.HookActive && _snap.Sensor.Valid && ViperTransport.IsPersistV7(_snap.FirmwareVersion),
-                    _snap.Sensor.ActualSensorFps());
                 _sldDeadzone.Value = dz; _sldLanding.Value = smooth;
                 HighlightSmoothingPreset();
                 for (int i = 0; i < 6; i++) { _cmbBtnCat[i].SelectedIndex = cats[i]; _cmbBtnAct[i].SelectedIndex = acts[i]; }
+                _chkUnlockDpiBtnRemap.Checked = unlockDpi;
                 SelectBinding(selectedKey);
                 _lbMacros.SelectedIndex = macro; _chkMacroAdv.Checked = adv; _chkMacroRealDelay.Checked = real;
                 _cmbAddKey.SelectedIndex = key; _cmbAdvKind.SelectedIndex = kind;
@@ -484,6 +482,28 @@ namespace ViperConfig4
         }
 
         void PreviewNotice() { SetStatus(L("离线预览 · 未写入设备", "Offline preview · No device writes"), Ui.Muted); }
+
+        void BuildPointerPrecision(Panel page)
+        {
+            bool enabled;
+            bool available = WinPointerPrecision.TryGetEnabled(out enabled);
+            var toggle = Switch(page, L("Windows 提高指针精确度", "Windows Enhance Pointer Precision"), 36, 550, 348, enabled);
+            toggle.Enabled = available && !_previewMode;
+            toggle.Font = Ui.Font(16);
+            var note = Caption(page, available ? L("系统鼠标加速", "System mouse acceleration") :
+                L("无法读取系统设置", "System setting unavailable"), 390, 550, 324, 28, 14, false, true, true);
+            note.ForeColor = enabled ? C_WARN : C_MUTED;
+            toggle.Click += (s,e) => {
+                if (_previewMode) return;
+                bool actual;
+                bool ok = WinPointerPrecision.SetEnabled(toggle.Checked);
+                if (WinPointerPrecision.TryGetEnabled(out actual)) toggle.Checked = actual;
+                else toggle.Enabled = false;
+                note.ForeColor = toggle.Checked ? C_WARN : C_MUTED;
+                SetStatus(ok ? L("已更新 Windows 指针设置", "Windows pointer setting updated.") :
+                    L("无法更新 Windows 指针设置", "Could not change Windows pointer settings."), ok ? C_ACCENT : C_ERR);
+            };
+        }
 
         void BuildPageFirmware(Panel p)
         {
@@ -532,6 +552,7 @@ namespace ViperConfig4
             Caption(_noRelease, L("暂无可用版本", "No firmware releases"), 0, 105, CARD_W, 32, 16, true).TextAlign = ContentAlignment.MiddleCenter;
             _noRelease.BackColor = Ui.Panel;
             p.Controls.Add(_noRelease);
+            BuildRecoveryActions(p);
             ShowSelectedReleaseDetails();
         }
     }

@@ -1,0 +1,36 @@
+<!-- Non-commercial derivative of https://github.com/Qiye-Theideamaker/ViperV4Pro-OpenConfig
+     Original authors: Qiye-Theideamaker and loannes. See LICENSE. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>5</LangVersion>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AssemblyName>ViperBlackboxLab</AssemblyName>
+    <RootNamespace>ViperBlackboxLab</RootNamespace>
+    <DefineConstants>WINDOWS_DESKTOP;VIPER_LOG_ONLY</DefineConstants>
+    <AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 直接链接复用已验证的只读/读写硬件协议层与日志器，零修改 ViperConfig4 正式驱动 -->
+    <Compile Include="..\..\ViperConfig4\ViperProtocol.cs" Link="Shared\ViperProtocol.cs" />
+    <Compile Include="..\..\ViperConfig4\ErrorReporter.cs" Link="Shared\ErrorReporter.cs" />
+    <Compile Include="..\..\ViperConfig4\FirmwareManager.cs" Link="Shared\FirmwareManager.cs" />
+    <!-- 黑箱实验室核心模块 -->
+    <Compile Include="Program.cs" />
+    <Compile Include="FirmwareRecipes.cs" />
+    <Compile Include="BootloaderProbe.cs" />
+    <Compile Include="SettingsManager.cs" />
+    <Compile Include="RawInputRecorder.cs" />
+    <Compile Include="ReportAndCompare.cs" />
+    <Compile Include="LabMainForm.cs" />
+  </ItemGroup>
+</Project>
